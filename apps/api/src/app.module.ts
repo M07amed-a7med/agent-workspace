@@ -1,7 +1,15 @@
-import { Module } from '@nestjs/common';
+import { Module, StandardSchemaValidationPipe } from '@nestjs/common';
+import { APP_PIPE } from '@nestjs/core';
+import { ChatsModule } from './chats/chats.module.js';
+import { DatabaseModule } from './database/database.js';
 import { HealthController } from './health.controller.js';
 
 @Module({
+  imports: [DatabaseModule, ChatsModule],
   controllers: [HealthController],
+  providers: [
+    // Validates every parameter that declares a Zod schema (see chats.schemas.ts).
+    { provide: APP_PIPE, useClass: StandardSchemaValidationPipe },
+  ],
 })
 export class AppModule {}

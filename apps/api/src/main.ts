@@ -1,11 +1,12 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module.js';
+import { configureApp } from './app.setup.js';
+import { getConfig } from './config.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  // Every route lives under /api, so the web app only needs to proxy one prefix.
-  app.setGlobalPrefix('api');
-  // 4000 rather than 3000, which other local dev servers often occupy.
-  await app.listen(process.env.PORT ?? 4000);
+  const app = configureApp(await NestFactory.create(AppModule));
+  // Close the database pool cleanly when the process is asked to stop.
+  app.enableShutdownHooks();
+  await app.listen(getConfig().PORT);
 }
 await bootstrap();

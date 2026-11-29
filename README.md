@@ -30,6 +30,8 @@ The first run builds the sandbox image (about 3 minutes); later runs reuse Docke
 
 Stop the infrastructure with `pnpm infra:down`.
 
+The API applies pending database migrations when it starts. After changing `apps/api/src/database/schema.ts`, generate a migration with `pnpm --filter api db:generate`.
+
 ## Layout
 
 | Path       | What it is                                 |
