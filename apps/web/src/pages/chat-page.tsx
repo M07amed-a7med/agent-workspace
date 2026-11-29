@@ -1,6 +1,7 @@
 import { Link, useParams } from 'react-router';
 import { AgentPicker } from '@/components/agent-picker';
 import { ChatThread } from '@/components/chat/chat-thread';
+import { ChatCost } from '@/components/chat/reply-stats';
 import { WorkspacePanel } from '@/components/workspace-panel';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -43,7 +44,8 @@ export function ChatPage() {
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
           <h1 className="truncate font-medium">{chat.data.title}</h1>
-          <div className="ml-auto shrink-0">
+          <div className="ml-auto flex shrink-0 items-center gap-3">
+            <ChatCost messages={chat.data.messages} />
             <AgentPicker
               chat={chat.data}
               started={chat.data.messages.length > 0}

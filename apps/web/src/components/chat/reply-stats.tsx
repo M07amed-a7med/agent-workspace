@@ -52,6 +52,32 @@ export function ReplyStats({ metadata }: { metadata: ReplyMetadata }) {
   );
 }
 
+/**
+ * What the chat has cost so far: the sum of its replies' costs, for the chat
+ * header. It updates when a turn ends, as the chat is reloaded then.
+ */
+export function ChatCost({ messages }: { messages: { metadata?: unknown }[] }) {
+  let costUsd = 0;
+  let tokens = 0;
+  let replies = 0;
+  for (const message of messages) {
+    const usage = (message.metadata as ReplyMetadata | undefined)?.usage;
+    if (usage?.costUsd === undefined) continue;
+    costUsd += usage.costUsd;
+    tokens += usage.inputTokens + usage.outputTokens;
+    replies += 1;
+  }
+  if (replies === 0) return null;
+  return (
+    <span
+      className="text-xs text-muted-foreground tabular-nums"
+      title={`This chat so far: ${replies} ${replies === 1 ? 'reply' : 'replies'}, ${formatCount(tokens)} tokens`}
+    >
+      {formatUsd(costUsd)}
+    </span>
+  );
+}
+
 /** 12345 → 12.3k */
 function formatCount(count: number): string {
   return count < 1000 ? String(count) : `${(count / 1000).toFixed(1)}k`;

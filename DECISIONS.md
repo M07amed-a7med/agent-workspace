@@ -27,7 +27,7 @@
 - **The API key in Claude Code's sandbox.** The harness forwards it to Claude Code. OpenSandbox's credential vault could broker it instead (keys-out-of-sandbox stretch goal: done for Pi only).
 - **Fast first reply** (stretch goal): only the prebuilt image is done. Without a warm sandbox pool, a new sandbox takes 1–2 s and a new chat's first token 3–8 s; follow-ups take 2–4 s (numbers in the README).
 - **One API instance only.** Stop and the one-turn-per-chat check use a map in the process's memory.
-- **Tokens and cost** (stretch goal): per reply, from a price table, with a breakdown on hover. There's no running total per chat yet. The price table assumes 5-minute cache writes and Haiku 5.5's prices for prompts under 100K tokens.
+- **Tokens and cost** (stretch goal): done, with two estimates. The price table counts every cache write as a 5-minute one, and uses Haiku 5.5's prices for prompts under 100K tokens.
 - **Worked time:** a reply continued after a question shows only the time after the answer, and a failed turn shows no time.
 - **Switching agents:** after the first message only the model can change, not the agent.
 - **File tree:** it reloads after each turn, not after each edit.
@@ -40,4 +40,4 @@
 2. A warm pool of sandboxes, and warming one up when the user starts typing, to reach a sandbox in under 1 s and a first token in under 2 s.
 3. Stop idle sandboxes, keep files and sessions in object storage (MinIO), and time out unanswered questions.
 4. Move the running-turn registry to Redis, so stop and the 409 work across instances (see [docs/CLOUD.md](docs/CLOUD.md)).
-5. A running cost per chat, worked time across a paused turn, a third agent (OpenCode), and an ops page for sandboxes.
+5. Worked time across a paused turn, a third agent (OpenCode), and an ops page for sandboxes.

@@ -50,7 +50,7 @@ The first run pulls the images and builds the sandbox image, which takes a few m
 
 | Stretch goal                 | State                                                                                                              |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Tokens and cost              | Per reply: tokens, cost from a price table, breakdown on hover. No running total per chat yet                      |
+| Tokens and cost              | Per reply: tokens and cost from a price table, breakdown on hover; the chat's running total in its header          |
 | "Worked for…"                | Time per reply, including stopped replies. A reply continued after a question shows only the time after the answer |
 | Cloud-ready                  | [docs/CLOUD.md](docs/CLOUD.md)                                                                                     |
 | Fast first reply             | Partly: a prebuilt sandbox image with the agent's setup baked in. No warm pool                                     |
