@@ -219,6 +219,7 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
         id: string;
         role: string;
         parts: { type: string; text?: string }[];
+        metadata?: unknown;
       }[];
     };
 
@@ -258,6 +259,18 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
           text: 'Here is your todo app.',
         }),
       );
+      // What the turn took and used: 10 input and 5 output tokens on the
+      // default model (Sonnet 5.5, $2 and $10 per million).
+      expect(saved.messages[1].metadata).toMatchObject({
+        harness: 'claude-code',
+        model: 'claude-sonnet-5-5',
+        timing: { totalMs: expect.any(Number) },
+        usage: {
+          inputTokens: 10,
+          outputTokens: 5,
+          costUsd: expect.closeTo((10 * 2 + 5 * 10) / 1e6, 10),
+        },
+      });
       // The chat is named after its first message.
       expect(saved.title).toBe('Build a todo app');
     });

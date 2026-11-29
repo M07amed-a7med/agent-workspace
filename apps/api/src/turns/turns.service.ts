@@ -32,6 +32,7 @@ import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
 import { StreamsService } from '../streams/streams.service.js';
 import { withAttachments } from './attachments.js';
+import { measureUsage, type TurnUsage } from './usage.js';
 
 /**
  * Runs one agent turn: the user's message goes to the chat's coding agent
@@ -78,6 +79,7 @@ export class TurnsService implements BeforeApplicationShutdown {
     const ended = new Promise<void>((resolve) => (markEnded = resolve));
     this.running.set(chatId, { abort, ended });
     const timing = new TurnTiming();
+    let usage: TurnUsage | undefined;
 
     const stream = createUIMessageStream({
       // Persistence mode: onEnd receives the complete assistant message.
@@ -120,9 +122,12 @@ export class TurnsService implements BeforeApplicationShutdown {
               stream: result.stream,
               onError: getHarnessErrorMessage,
               messageMetadata: ({ part }) => {
+                // The first output of any kind: text, thinking or a tool call.
                 if (
                   part.type === 'text-delta' ||
-                  part.type === 'reasoning-delta'
+                  part.type === 'reasoning-delta' ||
+                  part.type === 'tool-input-start' ||
+                  part.type === 'tool-call'
                 ) {
                   timing.firstToken();
                 }
@@ -141,6 +146,21 @@ export class TurnsService implements BeforeApplicationShutdown {
               },
               onEnd: async ({ outcome }) => {
                 writer.setOutcome(outcome);
+                // Tokens and cost are known once the turn is over; they go
+                // into the reply's metadata, live and in the database.
+                if (outcome.status === 'completed') {
+                  try {
+                    usage = measureUsage(chat.model, await result.totalUsage);
+                    writer.write({
+                      type: 'message-metadata',
+                      messageMetadata: { usage },
+                    });
+                  } catch (error) {
+                    this.logger.warn(
+                      `No usage for this turn: ${String(error)}`,
+                    );
+                  }
+                }
                 await this.park(chatId, agentSession);
               },
             }),
@@ -160,7 +180,10 @@ export class TurnsService implements BeforeApplicationShutdown {
           // The reply is saved: a page that loads now gets it from the database.
           await this.clearActiveStream(chatId, streamId);
           this.logger.log(
-            `Turn in chat ${chatId} ${outcome.status}: ${timing.describe()}`,
+            `Turn in chat ${chatId} ${outcome.status}: ${timing.describe()}` +
+              (usage
+                ? `, ${usage.inputTokens} input and ${usage.outputTokens} output tokens, $${usage.costUsd?.toFixed(4) ?? '?'}`
+                : ''),
           );
         } finally {
           this.running.delete(chatId);

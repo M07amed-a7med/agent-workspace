@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/trace';
 import { isQuestion } from '@/lib/messages';
 import { QuestionCard, type QuestionsOutput } from './question-card';
+import { ReplyStats, type ReplyMetadata } from './reply-stats';
 import { ToolStep, type ToolPart } from './tool-step';
 
 type Part = UIMessage['parts'][number];
@@ -43,10 +44,9 @@ export function AssistantMessage({
   onAnswer?: (toolCallId: string, output: QuestionsOutput) => void;
 }) {
   const blocks = toBlocks(message.parts);
-  // Set by the API when the turn was stopped (see TurnsService).
-  const { stopped } = (message.metadata ?? {}) as {
-    stopped?: 'user' | 'shutdown';
-  };
+  // Set by the API: why a turn stopped, and what it took and used.
+  const metadata = (message.metadata ?? {}) as ReplyMetadata;
+  const { stopped } = metadata;
   return (
     <Message>
       <MessageContent className="gap-3">
@@ -97,6 +97,7 @@ export function AssistantMessage({
             </TraceTitle>
           </TraceLine>
         )}
+        {!streaming && <ReplyStats metadata={metadata} />}
       </MessageContent>
     </Message>
   );
