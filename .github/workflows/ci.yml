@@ -16,6 +16,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
+      - run: docker compose config --quiet
       - run: pnpm install --frozen-lockfile
       - run: pnpm format:check
       - run: pnpm lint

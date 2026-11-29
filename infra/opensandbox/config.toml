@@ -1,0 +1,35 @@
+# OpenSandbox server config for local development with the Docker runtime.
+# Reference: https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md
+
+[server]
+host = "0.0.0.0"
+port = 8090
+# Host part of the sandbox URLs the server returns. Our API and the browser
+# run on this machine, so loopback reaches the ports Docker publishes.
+eip = "127.0.0.1"
+
+[log]
+level = "INFO"
+
+[runtime]
+type = "docker"
+# The in-sandbox daemon that runs commands and serves files and ports.
+execd_image = "opensandbox/execd:release-1.2.1"
+
+[docker]
+# Each sandbox gets its own isolated bridge network. Docker publishes one
+# host port per sandbox, and every port inside it is reachable through
+# that single port as /proxy/<port>.
+network_mode = "bridge"
+# The server runs in a container, so it reaches those published ports
+# through the host gateway.
+host_ip = "host.docker.internal"
+
+[proxy]
+# The server sits on the Compose network and cannot route to sandbox bridge
+# IPs directly, so it uses the host-published ports instead.
+resolve_internal = false
+
+[ingress]
+# The only mode the Docker runtime supports.
+mode = "direct"

@@ -10,6 +10,7 @@ Built with React (Vite), NestJS, the AI SDK harness and OpenSandbox.
 
 - Node 24. Run `nvm use` to pick the version in `.nvmrc`.
 - pnpm through Corepack: `corepack enable pnpm`.
+- Docker, running.
 
 ## Run it
 
@@ -19,8 +20,13 @@ pnpm install
 pnpm dev
 ```
 
+`pnpm dev` starts Postgres, Redis and the OpenSandbox server with Docker Compose, waits until they are healthy, then starts the API and the web app.
+
 - Web app: http://localhost:5173
 - API health check: http://localhost:4000/api/health
+- OpenSandbox server: http://localhost:8090/health
+
+Stop the infrastructure with `pnpm infra:down`.
 
 ## Layout
 
@@ -28,6 +34,7 @@ pnpm dev
 | ---------- | ----------------------------------------- |
 | `apps/api` | NestJS API: chats, agent turns, sandboxes |
 | `apps/web` | React app: chat UI and workspace panel    |
+| `infra`    | Config for the local infrastructure       |
 
 ## Checks
 

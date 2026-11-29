@@ -1,0 +1,64 @@
+# Local infrastructure for Agent Workspace. `pnpm dev` starts it for you.
+# Every port is bound to 127.0.0.1, so nothing is reachable from other machines.
+name: agent-workspace
+
+services:
+  # Chats, messages and sandbox state.
+  postgres:
+    image: postgres:17.12-alpine
+    environment:
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD: agent
+      POSTGRES_DB: agent_workspace
+    ports:
+      - '127.0.0.1:${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U agent -d agent_workspace']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Buffers live answer streams so a refreshed page can resume them.
+  redis:
+    image: redis:8.8.4-alpine
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # OpenSandbox lifecycle server. It creates one sandbox container per chat
+  # through the host's Docker engine, using infra/opensandbox/config.toml.
+  opensandbox:
+    image: opensandbox/server:release-1.2.1
+    environment:
+      SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
+      # No API key for local development. Acceptable only because the port
+      # below is bound to 127.0.0.1; a deployed server must set one.
+      OPENSANDBOX_INSECURE_SERVER: 'YES'
+    ports:
+      - '127.0.0.1:${OPEN_SANDBOX_PORT:-8090}:8090'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./infra/opensandbox/config.toml:/etc/opensandbox/config.toml:ro
+    extra_hosts:
+      # Lets the server reach sandbox ports that Docker publishes on the host.
+      - 'host.docker.internal:host-gateway'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'python',
+          '-c',
+          "import urllib.request; urllib.request.urlopen('http://localhost:8090/health')",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:

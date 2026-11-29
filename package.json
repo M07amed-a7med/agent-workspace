@@ -7,12 +7,14 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "pnpm --parallel --filter api --filter web dev",
+    "dev": "pnpm infra:up && pnpm --parallel --filter api --filter web dev",
+    "infra:up": "docker compose up --detach --wait",
+    "infra:down": "docker compose down",
     "build": "pnpm --recursive build",
     "lint": "pnpm --recursive lint",
     "test": "pnpm --recursive test && pnpm --filter api test:e2e",
-    "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format": "prettier --write . --ignore-path .gitignore --ignore-path .prettierignore --ignore-path .git/info/exclude",
+    "format:check": "prettier --check . --ignore-path .gitignore --ignore-path .prettierignore --ignore-path .git/info/exclude"
   },
   "devDependencies": {
     "prettier": "3.10.1"
