@@ -157,16 +157,31 @@ function fakeAgent(reply: string) {
   };
 }
 
+/** The chat's sandbox; attachments are written into it. */
+const fakeSandbox = {
+  writeBinaryFile: vi.fn(
+    async (_options: { path: string; content: Uint8Array }) => {},
+  ),
+};
+
 /** A running sandbox for every chat: it reports "ready" like the real one. */
 const fakeSandboxes = {
   acquire: vi.fn(
     async (_chat: unknown, onStatus?: (status: 'ready') => void) => {
       onStatus?.('ready');
-      return { sandbox: {}, created: false };
+      return { sandbox: fakeSandbox, created: false };
     },
   ),
   destroy: vi.fn(),
 };
+
+/** A file as useChat attaches it: a FileUIPart with a data URL. */
+const attachment = (filename: string, mediaType: string, bytes: Buffer) => ({
+  type: 'file',
+  filename,
+  mediaType,
+  url: `data:${mediaType};base64,${bytes.toString('base64')}`,
+});
 
 /** Reads a whole Server-Sent Events response as text. */
 const readText = (
@@ -434,6 +449,72 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
         expect.objectContaining({ type: 'text', text: 'Using React.' }),
       );
     });
+  });
+
+  it('saves attachments in the sandbox and shows images to the agent', async () => {
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+    // A 1 MB image: well over the 100 KB default body limit.
+    const image = Buffer.alloc(1024 * 1024, 7);
+    const csv = Buffer.from('name,qty\nmilk,2\n');
+
+    await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send({
+        message: {
+          id: 'u1',
+          role: 'user',
+          parts: [
+            attachment('logo.png', 'image/png', image),
+            attachment('my data.csv', 'text/csv', csv),
+            { type: 'text', text: 'Use these' },
+          ],
+        },
+      })
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
+
+    // Both files are in the project, under attachments/, with safe names.
+    expect(fakeSandbox.writeBinaryFile).toHaveBeenCalledWith({
+      path: '/workspace/app/attachments/logo.png',
+      content: image,
+    });
+    expect(fakeSandbox.writeBinaryFile).toHaveBeenCalledWith({
+      path: '/workspace/app/attachments/my-data.csv',
+      content: csv,
+    });
+    // The agent gets the text first, naming the files, then only the image.
+    const [prompt] = agent.stream.mock.lastCall![0].messages!;
+    expect(prompt.content).toEqual([
+      {
+        type: 'text',
+        text: 'Use these\n\nAttached files, saved in the project: attachments/logo.png, attachments/my-data.csv.',
+      },
+      expect.objectContaining({ type: 'file', mediaType: 'image/png' }),
+    ]);
+    // The message as sent is kept, so the chat still shows the attachments.
+    const saved = await getChat(chat.id);
+    expect(saved.messages[0].parts.map((part) => part.type)).toEqual([
+      'file',
+      'file',
+      'text',
+    ]);
+  });
+
+  it('only takes attachments as data URLs, five at most', async () => {
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+    const send = (parts: object[]) =>
+      api()
+        .post(`/api/chats/${chat.id}/messages`)
+        .send({ message: { id: 'u1', role: 'user', parts } });
+    const text = { type: 'text', text: 'Hi' };
+    const file = attachment('a.txt', 'text/plain', Buffer.from('a'));
+
+    await send([
+      { ...file, url: 'http://169.254.169.254/latest/meta-data' },
+      text,
+    ]).expect(400);
+    await send([...Array(6).fill(file), text]).expect(400);
   });
 
   it('rejects invalid messages and unknown chats', async () => {

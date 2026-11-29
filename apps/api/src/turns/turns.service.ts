@@ -31,6 +31,7 @@ import { chats, messages, type Chat } from '../database/schema.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
 import { StreamsService } from '../streams/streams.service.js';
+import { withAttachments } from './attachments.js';
 
 /**
  * Runs one agent turn: the user's message goes to the chat's coding agent
@@ -95,6 +96,11 @@ export class TurnsService implements BeforeApplicationShutdown {
             }),
         );
         timing.sandboxReady();
+        // Attached files go into the sandbox; the agent gets text and images.
+        const prompt =
+          message.role === 'user'
+            ? await withAttachments(sandbox, message)
+            : message;
 
         const agent = this.agents.get(chat.harness as HarnessId, chat.model);
         // A new sandbox has none of the old session's files, so start fresh.
@@ -106,7 +112,7 @@ export class TurnsService implements BeforeApplicationShutdown {
           const result = await agent.stream({
             session: agentSession,
             // The agent keeps its own history, so only the new message goes in.
-            messages: await convertToModelMessages([message]),
+            messages: await convertToModelMessages([prompt]),
             abortSignal: abort.signal,
           });
           writer.merge(

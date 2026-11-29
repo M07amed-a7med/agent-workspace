@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   DefaultChatTransport,
   lastAssistantMessageIsCompleteWithToolCalls,
+  type FileUIPart,
   type UIMessage,
 } from 'ai';
 import { MessageCircleDashedIcon } from 'lucide-react';
@@ -31,6 +32,7 @@ import { api, type ChatWithMessages, type SandboxStatus } from '@/lib/api';
 import { chatKeys } from '@/lib/chats';
 import { getErrorMessage, getMessageText, isQuestion } from '@/lib/messages';
 import { AssistantMessage, Pending } from './assistant-message';
+import { MessageAttachments } from './attachments';
 import { Composer } from './composer';
 import type { QuestionsOutput } from './question-card';
 
@@ -103,9 +105,12 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
         isQuestion(part) && 'state' in part && part.state === 'input-available',
     );
 
-  const send = (text: string) => {
+  // useChat reads attachments as data URLs; the API copies them into the
+  // sandbox and shows images to the agent.
+  const send = (text: string, files: File[] = []) => {
     setStopRequested(false);
-    void sendMessage({ text });
+    const fileList = toFileList(files);
+    void sendMessage(text ? { text, files: fileList } : { files: fileList });
   };
 
   const answer = (toolCallId: string, output: QuestionsOutput) => {
@@ -219,13 +224,27 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
 }
 
 function UserMessage({ message }: { message: UIMessage }) {
+  const text = getMessageText(message);
+  const files = message.parts.filter(
+    (part): part is FileUIPart => part.type === 'file',
+  );
   return (
     <Message align="end">
       <MessageContent>
-        <Bubble align="end" variant="muted">
-          <BubbleContent>{getMessageText(message)}</BubbleContent>
-        </Bubble>
+        {files.length > 0 && <MessageAttachments files={files} />}
+        {text && (
+          <Bubble align="end" variant="muted">
+            <BubbleContent>{text}</BubbleContent>
+          </Bubble>
+        )}
       </MessageContent>
     </Message>
   );
+}
+
+/** useChat takes attachments as a FileList, which only DataTransfer makes. */
+function toFileList(files: File[]): FileList {
+  const transfer = new DataTransfer();
+  for (const file of files) transfer.items.add(file);
+  return transfer.files;
 }

@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import { getDrizzleToken } from '@nestjs/drizzle';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test, type TestingModuleBuilder } from '@nestjs/testing';
 import { sql } from 'drizzle-orm';
 import type { App } from 'supertest/types.js';
@@ -18,10 +19,10 @@ export async function createTestApp(
     Test.createTestingModule({ imports: [AppModule] }),
   ).compile();
   const app = configureApp(
-    moduleRef.createNestApplication<INestApplication<App>>(),
+    moduleRef.createNestApplication<NestExpressApplication>(),
   );
   await app.init();
-  return app;
+  return app as INestApplication<App>;
 }
 
 export function getDatabase(app: INestApplication): Database {

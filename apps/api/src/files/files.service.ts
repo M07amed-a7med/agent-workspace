@@ -5,10 +5,8 @@ import {
 } from '@nestjs/common';
 import { posix } from 'node:path';
 import { shellQuote } from '../sandbox/opensandbox-session.js';
-import { SandboxService } from '../sandbox/sandbox.service.js';
+import { PROJECT_ROOT, SandboxService } from '../sandbox/sandbox.service.js';
 
-/** The project folder in every sandbox, where the agents work. */
-export const PROJECT_ROOT = '/workspace/app';
 /** A runaway listing (say, a generated folder) stops here. */
 const MAX_ENTRIES = 2_000;
 /** Bigger files aren't shown in the viewer. */

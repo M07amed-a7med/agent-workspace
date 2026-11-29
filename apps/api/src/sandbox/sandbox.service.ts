@@ -20,6 +20,12 @@ import {
   type OpenSandboxSession,
 } from './opensandbox-session.js';
 
+/**
+ * The project folder in every sandbox: the starter app, where the agents work
+ * (their workDir "app" under the sandbox's /workspace).
+ */
+export const PROJECT_ROOT = '/workspace/app';
+
 /** The app's Vite dev server, which the preview shows. */
 export const PREVIEW_PORT = 8080;
 
