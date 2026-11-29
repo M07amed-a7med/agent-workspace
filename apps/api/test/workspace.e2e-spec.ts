@@ -45,7 +45,9 @@ const fakeSandbox = {
   stat: async ({ path }: { path: string }) =>
     FILES[path] ? { type: 'file', size: FILES[path].length } : null,
   readBinaryFile: async ({ path }: { path: string }) => FILES[path] ?? null,
-  getPortUrl: async () => previewUrl,
+  // The URL the browser gets, and how the API itself reaches the same port.
+  getHostPortUrl: async () => previewUrl,
+  getPortEndpoint: async () => ({ url: previewUrl }),
 } as unknown as OpenSandboxSession;
 
 /** Starts an HTTP server on a free port and returns it with its URL. */

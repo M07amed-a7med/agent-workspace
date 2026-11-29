@@ -28,12 +28,19 @@ function fakeSandbox(overrides: {
   commands?: Partial<Sandbox['commands']>;
   files?: Partial<Sandbox['files']>;
   getEndpoint?: Sandbox['getEndpoint'];
+  getSandboxEndpoint?: Sandbox['sandboxes']['getSandboxEndpoint'];
+  useServerProxy?: boolean;
 }) {
   return {
     id: 'sbx-1',
     commands: overrides.commands ?? {},
     files: overrides.files ?? {},
     getEndpoint: overrides.getEndpoint,
+    sandboxes: { getSandboxEndpoint: overrides.getSandboxEndpoint },
+    connectionConfig: {
+      apiKey: 'server-key',
+      useServerProxy: overrides.useServerProxy ?? false,
+    },
   } as unknown as Sandbox;
 }
 
@@ -177,6 +184,28 @@ describe('wrapOpenSandbox', () => {
     expect(await session.getPortEndpoint({ port: 8080 })).toEqual({
       url: 'http://127.0.0.1:47628',
     });
+  });
+
+  it('goes through the OpenSandbox server with its key, but gives the browser the published port', async () => {
+    const getEndpoint = vi.fn(async (port: number) => ({
+      endpoint: `opensandbox:8090/sandboxes/sbx-1/proxy/${port}`,
+    }));
+    const getSandboxEndpoint = vi.fn(async () => ({
+      endpoint: '127.0.0.1:47628',
+    }));
+    const session = wrapOpenSandbox(
+      fakeSandbox({ getEndpoint, getSandboxEndpoint, useServerProxy: true }),
+      { ports: [4100, 8080] },
+    );
+
+    expect(
+      await session.getPortEndpoint({ port: 4100, protocol: 'ws' }),
+    ).toEqual({
+      url: 'ws://opensandbox:8090/sandboxes/sbx-1/proxy/4100',
+      headers: { 'OPEN-SANDBOX-API-KEY': 'server-key' },
+    });
+    expect(await session.getHostPortUrl(8080)).toBe('http://127.0.0.1:47628');
+    expect(getSandboxEndpoint).toHaveBeenCalledWith('sbx-1', 8080, false);
   });
 
   it('streams spawned output and interrupts the command on kill', async () => {

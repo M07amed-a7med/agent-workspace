@@ -1,7 +1,9 @@
-# Local infrastructure for Agent Workspace. `pnpm dev` starts it for you.
-# Every port is bound to 127.0.0.1, so nothing is reachable from other machines.
-# So are the sandboxes' ports (publish_host in infra/opensandbox/config.toml)
-# and the API's (HOST in .env.example).
+# Agent Workspace. `docker compose up --build --wait` runs all of it.
+# `pnpm dev` starts only the infrastructure (postgres, redis, opensandbox) and
+# runs the API and web app on this machine, reloading them on save.
+# Ports are published on 127.0.0.1 only, so nothing is reachable from other
+# machines. So are the sandboxes' (publish_host in
+# infra/opensandbox/config.toml).
 name: agent-workspace
 
 services:
@@ -39,11 +41,14 @@ services:
     image: opensandbox/server:release-1.2.1
     environment:
       SANDBOX_CONFIG_PATH: /etc/opensandbox/config.toml
-      # No API key for local development. Acceptable only because the port
-      # below is bound to 127.0.0.1; a deployed server must set one.
-      OPENSANDBOX_INSECURE_SERVER: 'YES'
+      # The sandboxes can reach this server on their network, so every
+      # request must carry this key. Only the API has it.
+      OPENSANDBOX_SERVER_API_KEY: ${OPEN_SANDBOX_API_KEY:?Set OPEN_SANDBOX_API_KEY in .env, see .env.example}
     ports:
       - '127.0.0.1:${OPEN_SANDBOX_PORT:-8090}:8090'
+    networks:
+      - default
+      - sandboxes
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./infra/opensandbox/config.toml:/etc/opensandbox/config.toml:ro
@@ -58,6 +63,73 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Builds the image every chat's sandbox starts from, then exits. `pnpm dev`
+  # builds the same image with `pnpm sandbox:image`.
+  sandbox-image:
+    image: agent-workspace-sandbox:local
+    build:
+      context: infra/sandbox-image
+      args:
+        # The versions in apps/api/package.json. A test checks they match.
+        HARNESS_VERSION: '1.0.196'
+        HARNESS_CLAUDE_CODE_VERSION: '1.0.200'
+    entrypoint: ['true']
+
+  # The NestJS API (apps/api/Dockerfile). Pi runs in this container; Claude
+  # Code runs in each chat's sandbox.
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://agent:agent@postgres:5432/agent_workspace
+      REDIS_URL: redis://redis:6379
+      OPEN_SANDBOX_DOMAIN: opensandbox:8090
+      OPEN_SANDBOX_API_KEY: ${OPEN_SANDBOX_API_KEY:?Set OPEN_SANDBOX_API_KEY in .env, see .env.example}
+      # The sandboxes' ports are published on this machine's 127.0.0.1, which
+      # a container can't reach, so go through the OpenSandbox server.
+      OPEN_SANDBOX_USE_SERVER_PROXY: 'true'
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      MAX_TURN_COST_USD: ${MAX_TURN_COST_USD:-1}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      opensandbox:
+        condition: service_healthy
+      sandbox-image:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The web app (apps/web/Dockerfile): nginx serves it and forwards /api to
+  # the API. Open http://localhost:5173.
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - '127.0.0.1:${WEB_PORT:-5173}:80'
+    depends_on:
+      api:
+        condition: service_healthy
+
+networks:
+  # The sandboxes' network (network_mode in infra/opensandbox/config.toml).
+  # Only the opensandbox service joins it.
+  sandboxes:
+    name: agent-workspace-sandboxes
 
 volumes:
   postgres-data:

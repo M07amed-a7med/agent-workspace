@@ -1,0 +1,12 @@
+# Build context of the API and web images (apps/*/Dockerfile): only what they
+# need, never .env or local builds.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!apps/api
+!apps/web
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo

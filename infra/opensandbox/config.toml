@@ -5,10 +5,8 @@
 # Inside its container. Compose publishes this port on 127.0.0.1 only.
 host = "0.0.0.0"
 port = 8090
-# Host part of the sandbox URLs the server returns. Our API and the browser
-# run on this machine and connect to the sandboxes directly; the server
-# itself never connects to them.
-eip = "127.0.0.1"
+# Every request needs the API key in OPENSANDBOX_SERVER_API_KEY, which
+# docker-compose.yml sets from OPEN_SANDBOX_API_KEY in .env.
 
 [log]
 level = "INFO"
@@ -19,13 +17,26 @@ type = "docker"
 execd_image = "opensandbox/execd:release-1.2.1"
 
 [docker]
-# Sandboxes join Docker's default bridge network. Docker publishes two host
-# ports per sandbox: execd's, which reaches any port inside as /proxy/<port>,
-# and 8080, the preview.
-network_mode = "bridge"
-# Publish those ports on loopback only. The default, 0.0.0.0, publishes them
-# on every network interface, and execd runs commands without a token.
+# The sandboxes' own Docker network, which docker-compose.yml creates. Of our
+# services only this server joins it, so the sandboxes can't reach the API,
+# Postgres or Redis over Docker's networks.
+network_mode = "agent-workspace-sandboxes"
+# Docker also publishes two ports per sandbox on this machine: execd's, which
+# reaches any port inside as /proxy/<port>, and 8080, the preview. Only on
+# 127.0.0.1: the default, 0.0.0.0, publishes them on every network interface,
+# and execd runs commands without a token.
 publish_host = "127.0.0.1"
+# Host part of the sandbox URLs the server returns, for those published ports:
+# the browser's preview, and the API when it runs on this machine (pnpm dev).
+# Not [server] eip, which would also replace this server's own address in the
+# proxied URLs below.
+host_ip = "127.0.0.1"
+
+[proxy]
+# The API container can't reach this machine's 127.0.0.1, so it reaches the
+# sandboxes through this server (OPEN_SANDBOX_USE_SERVER_PROXY), which
+# connects to their addresses on the sandboxes' network.
+resolve_internal = true
 
 [ingress]
 # The only mode the Docker runtime supports.

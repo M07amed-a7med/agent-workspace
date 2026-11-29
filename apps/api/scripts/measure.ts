@@ -1,6 +1,6 @@
 /**
  * Measures time to first token, sandbox start and cost per turn, against the
- * running API (start it with `pnpm dev`). Each run creates a chat, which gets
+ * running app (`pnpm dev`, or Docker Compose). Each run creates a chat, which gets
  * a new sandbox, sends two small coding tasks, reads the numbers the API
  * saved with each reply (see TurnTiming and usage.ts), and deletes the chat.
  *
@@ -11,7 +11,8 @@
  */
 import { randomUUID } from 'node:crypto';
 
-const API = process.env.API_URL ?? 'http://127.0.0.1:4000/api';
+// The web app's /api, which reaches the API in both setups.
+const API = process.env.API_URL ?? 'http://localhost:5173/api';
 const RUNS = Number(process.argv[2] ?? 2);
 
 const AGENTS = [

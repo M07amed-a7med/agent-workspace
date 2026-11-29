@@ -8,23 +8,37 @@ React (Vite) with shadcn/ui and AI Elements, a NestJS API, the AI SDK harness, O
 
 ## Set up (about 10 minutes)
 
-You need Docker (running), Node 24 (`nvm use` picks the version in `.nvmrc`), pnpm through Corepack (`corepack enable pnpm`), and an Anthropic API key.
+You need Docker (running) and an Anthropic API key.
 
 ```bash
-cp .env.example .env   # then put your key in ANTHROPIC_API_KEY
-pnpm install
-pnpm dev
+cp .env.example .env
+```
+
+In `.env`, put your Anthropic key in `ANTHROPIC_API_KEY`, and a random string in `OPEN_SANDBOX_API_KEY` (`openssl rand -hex 32` makes one). Then:
+
+```bash
+docker compose up --build --wait
 ```
 
 Then open http://localhost:5173.
 
-`pnpm dev` is the one command:
+That one command builds and starts everything in containers, from [docker-compose.yml](docker-compose.yml): Postgres, Redis, the OpenSandbox server, the sandbox image, the API, and the web app behind nginx. It returns once they're all healthy. The first run takes a few minutes, mostly for the sandbox image; later runs start in seconds. `docker compose down` stops it.
 
-1. It starts Postgres, Redis and the OpenSandbox server with Docker Compose, and waits until they're healthy.
-2. It builds the sandbox image when its inputs have changed.
-3. It runs the API on port 4000 and the web app on 5173.
+### For development, with hot reload
 
-The first run pulls the images and builds the sandbox image, which takes a few minutes; later runs start in seconds. `pnpm infra:down` stops the containers.
+You also need Node 24 (`nvm use` picks the version in `.nvmrc`) and pnpm through Corepack (`corepack enable pnpm`).
+
+```bash
+pnpm install
+pnpm dev
+```
+
+`pnpm dev` uses the same compose file for the infrastructure only:
+
+1. It stops the API and web containers, if they're running.
+2. It starts Postgres, Redis and the OpenSandbox server, and waits until they're healthy.
+3. It builds the sandbox image when its inputs have changed.
+4. It runs the API on port 4000 and the web app on 5173 on this machine, and reloads them on save.
 
 ## What's done
 
@@ -79,6 +93,8 @@ NestJS API ── OpenSandbox server (Docker runtime) ──▶│ /workspace/ap
   └── Anthropic API
 ```
 
+**How the API reaches a sandbox.** Docker publishes each sandbox's ports on this machine's 127.0.0.1, where the browser opens the preview. Run on this machine (`pnpm dev`), the API uses those ports too. In its container, 127.0.0.1 is the container itself, so the API goes through the OpenSandbox server instead, which reaches the sandboxes on their own Docker network.
+
 **A turn, step by step** ([`turns.service.ts`](apps/api/src/turns/turns.service.ts)):
 
 1. The browser posts only the newest message to `POST /api/chats/:id/messages`, because the agent keeps its own history. The API saves it.
@@ -95,7 +111,8 @@ NestJS API ── OpenSandbox server (Docker runtime) ──▶│ /workspace/ap
 | `apps/api/src/streams`    | Resumable streams with Redis                                            |
 | `apps/api/src/files`      | The read-only file browser                                              |
 | `apps/web/src/components` | The chat (`chat/`), the workspace panel, the pickers                    |
-| `infra`                   | Docker Compose config and the sandbox image                             |
+| `apps/*/Dockerfile`       | The API and web images; `docker-compose.yml` runs them                  |
+| `infra`                   | The OpenSandbox server's config, and the sandbox image                  |
 
 ## Numbers
 
@@ -103,7 +120,8 @@ NestJS API ── OpenSandbox server (Docker runtime) ──▶│ /workspace/ap
 
 - Each run creates a chat, which gets a new sandbox, and sends two small coding tasks: "Add a button to src/App.tsx that counts clicks. Keep the change small.", then "Make that button blue."
 - The API records each turn's timings and token usage with the reply, and the script reads them back.
-- Medians of 2 runs per agent and model, on an Apple M5 with 24 GB, and Docker Desktop with 11 CPUs and 7.7 GB. The images were already pulled. The measurement itself cost $0.09.
+- Medians of 2 runs per agent and model, on an Apple M5 with 24 GB, and Docker Desktop with 11 CPUs and 7.7 GB, with `pnpm dev`. The images were already pulled. The measurement itself cost $0.09.
+- With everything in Docker, where the API goes through the OpenSandbox server, single turns took about as long: a new Claude Code chat on Sonnet 5.5 had its sandbox ready in 1.6 s and its first token at 6.5 s, and its follow-up took 5.7 s.
 
 | Agent · model            | Turn      | Sandbox ready | First token | Whole turn | Tokens | Cost    |
 | ------------------------ | --------- | ------------- | ----------- | ---------- | ------ | ------- |
@@ -134,12 +152,12 @@ pnpm build
 pnpm test          # unit tests, then end-to-end tests against Postgres and Redis
 ```
 
-The end-to-end tests run the real API, database and streams with a scripted agent in place of Claude Code. GitHub Actions runs all of this on every push. On a clean Linux machine, it also builds the sandbox image and runs the live sandbox tests below.
+The end-to-end tests run the real API, database and streams with a scripted agent in place of Claude Code. GitHub Actions runs all of this on every push. On clean Linux machines, it also runs the live sandbox tests below, and starts everything with `docker compose up --build --wait` to send one turn through the containers.
 
 With the infrastructure running (`pnpm infra:up && pnpm sandbox:image`), two more checks run in real sandboxes:
 
 ```bash
-pnpm --filter api test:live      # the sandbox adapter and image; ports stay off the network
+pnpm --filter api test:live      # the sandbox adapter, directly and through the OpenSandbox server, and the image
 pnpm --filter api smoke:claude   # one real Claude Code turn (needs the API key)
 ```
 

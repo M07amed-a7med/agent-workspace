@@ -4,18 +4,18 @@ The same pieces as locally, on managed services. GCP works the same way: the nam
 
 ## Images
 
-- Build three images in CI and push them to ECR [Artifact Registry]: the API, the web app (static files, or behind a CDN), and the sandbox image from `infra/sandbox-image`.
+- Build the three images `docker-compose.yml` builds, in CI, and push them to ECR [Artifact Registry]: the API (`apps/api/Dockerfile`), the web app (`apps/web/Dockerfile`, nginx; or put its static files on a CDN), and the sandbox image (`infra/sandbox-image`).
 - Tag them with the commit. The sandbox image is already tagged by a hash of its inputs, so an unchanged image isn't rebuilt.
 - The sandbox image holds no secrets. A live test checks that no API key is in its environment.
 
 ## Compute
 
 - **API** on ECS Fargate or EKS [Cloud Run, GKE].
-  - Set `HOST=0.0.0.0`. Locally the API listens on 127.0.0.1 only.
   - Turns are long SSE responses, so set the load balancer's idle timeout above the API's 15 s keep-alive comments.
   - Drain connections on deploy. The API's shutdown hook stops running turns and saves their partial replies, for up to 5 s.
 - **Pi runs in the API process**, so turns use API CPU and memory. Scale on CPU and on the number of running turns.
 - **Sandboxes:** run the OpenSandbox server with its Kubernetes runtime on EKS [GKE], with a separate node pool for sandboxes.
+  - The API reaches them through OpenSandbox's ingress gateway, not the server proxy that `docker-compose.yml` uses.
   - Give each sandbox CPU and memory limits, and network policies: deny outbound traffic by default, and allow only the model API and the package registry, through an egress proxy.
 - **Preview:** locally, the browser opens the sandbox's port 8080 on `127.0.0.1`. In the cloud this goes through OpenSandbox's ingress gateway, with one hostname per sandbox and TLS, or through an API route that proxies to it.
 

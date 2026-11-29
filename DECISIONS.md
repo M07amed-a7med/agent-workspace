@@ -8,6 +8,8 @@
 
 **One sandbox per chat**, made on its first message, renewed for 6 hours by each turn, and deleted with the chat. If it disappears (expired, Docker restarted), the next message starts a fresh sandbox and a fresh agent session, and the old files are lost.
 
+**Everything runs in Docker Compose**, from one file, so a clean machine needs only Docker. `pnpm dev` runs the API and web app on the host instead, for hot reload. Docker publishes the sandboxes' ports on the host's 127.0.0.1 only, which a container can't reach, so the API container goes through the OpenSandbox server's proxy (`useServerProxy`). OpenSandbox has deprecated that path in favour of its ingress gateway, which only its Kubernetes runtime has. The sandboxes get their own Docker network, which only the OpenSandbox server shares, so the server now requires an API key.
+
 **Agent memory.** After each turn the agent session is detached, and its resume state is saved on the chat row; the API never returns it. The next turn resumes it, including a turn paused on a question.
 
 **Streaming.** Each turn is one SSE stream of AI SDK UI message chunks. A server-side copy of it keeps the turn running if the browser leaves, and feeds `resumable-stream`. The process running the turn keeps the chunks, Redis carries resume requests and a "running" key, and a reloaded page replays the reply, then follows it live.
@@ -32,8 +34,8 @@
 - **Switching agents:** after the first message only the model can change, not the agent.
 - **File tree:** it reloads after each turn, not after each edit.
 - **Attachments are stored as base64 in Postgres.** Fine here, but they belong in object storage.
-- **No sign-in or multiple users.** The OpenSandbox server has no API key. The API, the infrastructure and the sandboxes' ports listen on 127.0.0.1 only, so other machines can't reach them.
-- **Sandboxes can reach each other and this machine.** They share Docker's default bridge network, and with Docker Desktop `host.docker.internal` leads to services on the host's 127.0.0.1, the API included.
+- **No sign-in or multiple users.** Every port, the sandboxes' included, is published on 127.0.0.1 only, so other machines can't reach the app.
+- **Sandboxes can reach each other and this machine.** They share their network with each other and with the OpenSandbox server, which needs its key. With Docker Desktop, `host.docker.internal` also leads them to the host's 127.0.0.1, where the web app forwards /api to the API.
 
 ## With another week
 

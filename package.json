@@ -7,8 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "pnpm infra:up && pnpm sandbox:image && pnpm --parallel --filter api --filter web dev",
-    "infra:up": "docker compose up --detach --wait",
+    "dev": "docker compose stop api web && pnpm infra:up && pnpm sandbox:image && pnpm --parallel --filter api --filter web dev",
+    "infra:up": "docker compose up --detach --wait postgres redis opensandbox",
     "infra:down": "docker compose down",
     "sandbox:image": "node infra/sandbox-image/build.mjs",
     "build": "pnpm --recursive build",

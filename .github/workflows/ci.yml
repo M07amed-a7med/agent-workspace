@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+env:
+  # Key of the OpenSandbox server that the jobs start (docker-compose.yml
+  # needs it). A throwaway value: the server lives only as long as the job.
+  OPEN_SANDBOX_API_KEY: ci-${{ github.run_id }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -51,7 +56,8 @@ jobs:
 
   # On a clean Linux machine, in parallel with `check`: builds the sandbox
   # image, starts the infrastructure as `pnpm dev` does, and runs the live
-  # tests in real sandboxes (the adapter, the image, ports off the network).
+  # tests in real sandboxes (the adapter directly and through the OpenSandbox
+  # server, the image, ports off the network).
   sandboxes:
     runs-on: ubuntu-latest
     steps:
@@ -65,3 +71,36 @@ jobs:
       - run: pnpm infra:up
       - run: pnpm sandbox:image
       - run: pnpm --filter api test:live
+
+  # The setup a clean machine runs: everything in containers, then one turn
+  # through the web app's /api. The Anthropic key is fake, so the turn fails
+  # at the model call, after the API container has started the chat's
+  # sandbox through the OpenSandbox server.
+  compose:
+    runs-on: ubuntu-latest
+    env:
+      ANTHROPIC_API_KEY: not-a-real-key
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up --build --wait
+      - name: Send a turn through the containers
+        run: |
+          api=http://localhost:5173/api
+          chat=$(curl -fsS -X POST "$api/chats" \
+            -H 'content-type: application/json' -d '{}' | jq -r .id)
+          curl -sS -N --max-time 300 -X POST "$api/chats/$chat/messages" \
+            -H 'content-type: application/json' \
+            -d '{"message":{"id":"m1","role":"user","parts":[{"type":"text","text":"Hi"}]}}' \
+            | tee turn.log
+          grep -q '"status":"ready"' turn.log
+          # The API container reads the sandbox's files through the server.
+          curl -fsS "$api/chats/$chat/files" | jq -e 'map(.path) | index("package.json")'
+          # And the preview answers on the port published on 127.0.0.1.
+          for attempt in $(seq 30); do
+            preview=$(curl -fsS "$api/chats/$chat/preview")
+            [ "$(jq -r .up <<< "$preview")" = true ] && break
+            sleep 2
+          done
+          curl -fsS -o /dev/null "$(jq -r .url <<< "$preview")"
+      - if: failure()
+        run: docker compose logs

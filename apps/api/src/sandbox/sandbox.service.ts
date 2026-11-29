@@ -6,6 +6,7 @@ import {
   type OnApplicationShutdown,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
+import type { HarnessV1PortEndpoint } from '@ai-sdk/harness';
 import {
   ConnectionConfig,
   SandboxApiException,
@@ -50,6 +51,9 @@ export class SandboxService implements OnApplicationShutdown {
   private readonly connectionConfig = new ConnectionConfig({
     domain: getConfig().OPEN_SANDBOX_DOMAIN,
     apiKey: getConfig().OPEN_SANDBOX_API_KEY,
+    // Deprecated in OpenSandbox in favour of its ingress gateway, which the
+    // Docker runtime doesn't have. See OPEN_SANDBOX_USE_SERVER_PROXY.
+    useServerProxy: getConfig().OPEN_SANDBOX_USE_SERVER_PROXY,
   }).withTransportIfMissing();
 
   constructor(@InjectDrizzle() private readonly db: Database) {}
@@ -160,13 +164,17 @@ export class SandboxService implements OnApplicationShutdown {
 
   /**
    * Where the browser can load the chat's app: OpenSandbox maps the sandbox's
-   * port 8080 to a port on the host. `up` says whether the dev server
+   * port 8080 to a port on 127.0.0.1. `up` says whether the dev server
    * answers yet; it needs a moment after the sandbox starts.
    */
   async preview(chatId: string): Promise<{ url: string; up: boolean }> {
     const sandbox = await this.running(chatId);
-    const url = await sandbox.getPortUrl({ port: PREVIEW_PORT });
-    return { url, up: await answers(url) };
+    const [url, endpoint] = await Promise.all([
+      sandbox.getHostPortUrl(PREVIEW_PORT),
+      // How this API reaches the same port, which differs in a container.
+      sandbox.getPortEndpoint({ port: PREVIEW_PORT }),
+    ]);
+    return { url, up: await answers(endpoint) };
   }
 
   /** Deletes a sandbox. Missing sandboxes are fine. */
@@ -201,10 +209,16 @@ export class SandboxService implements OnApplicationShutdown {
   }
 }
 
-/** Whether a web server answers at `url`, within two seconds. */
-async function answers(url: string): Promise<boolean> {
+/** Whether a web server answers at the endpoint, within two seconds. */
+async function answers({
+  url,
+  headers,
+}: HarnessV1PortEndpoint): Promise<boolean> {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+    const response = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(2_000),
+    });
     await response.body?.cancel();
     return response.status < 500;
   } catch {

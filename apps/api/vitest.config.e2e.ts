@@ -9,8 +9,13 @@ export default defineConfig({
     root: './',
     include: ['**/*.e2e-spec.ts'],
     globalSetup: ['./test/global-setup.ts'],
-    // A placeholder key: e2e tests never call Anthropic (the agent is faked).
-    env: { DATABASE_URL: TEST_DATABASE_URL, ANTHROPIC_API_KEY: 'not-used' },
+    // Placeholder keys: e2e tests never call Anthropic or OpenSandbox (the
+    // agent is faked).
+    env: {
+      DATABASE_URL: TEST_DATABASE_URL,
+      ANTHROPIC_API_KEY: 'not-used',
+      OPEN_SANDBOX_API_KEY: 'not-used',
+    },
     // The test files share one database, so they run one after another.
     fileParallelism: false,
   },

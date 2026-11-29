@@ -12,6 +12,11 @@ import {
 const connectionConfig = new ConnectionConfig({
   domain: process.env.OPEN_SANDBOX_DOMAIN ?? 'localhost:8090',
 });
+/** Through the OpenSandbox server, as the API container does. */
+const serverProxyConfig = new ConnectionConfig({
+  domain: process.env.OPEN_SANDBOX_DOMAIN ?? 'localhost:8090',
+  useServerProxy: true,
+});
 const ports = [4100, 8080];
 
 /** Reads a process stream until it contains `marker`. */
@@ -126,6 +131,35 @@ describe('OpenSandbox session (live)', () => {
     await direct.kill();
     await proxied.kill();
     expect((await direct.wait()).exitCode).not.toBe(0);
+  });
+
+  it('reaches the sandbox through the OpenSandbox server, as the API container does', async () => {
+    const viaServer = await resumeOpenSandboxSession({
+      connectionConfig: serverProxyConfig,
+      sandboxId: session.id,
+      ports,
+    });
+    // Commands (and files) go through the server too.
+    expect(await viaServer.run({ command: 'echo through the server' })).toEqual(
+      { exitCode: 0, stdout: 'through the server\n', stderr: '' },
+    );
+
+    const server = await viaServer.spawn({
+      command:
+        `node -e "require('http').createServer((q, s) => s.end('port 4100'))` +
+        `.listen(4100, () => console.log('listening'))"`,
+    });
+    await readUntil(server.stdout, 'listening');
+    const { url, headers } = await viaServer.getPortEndpoint({ port: 4100 });
+    expect(url).toContain(`/sandboxes/${session.id}/proxy/4100`);
+    const response = await fetch(url, { headers });
+    expect(await response.text()).toBe('port 4100');
+
+    // The browser still gets the preview port Docker publishes on 127.0.0.1.
+    expect(await viaServer.getHostPortUrl(8080)).toMatch(
+      /^http:\/\/127\.0\.0\.1:\d+$/,
+    );
+    await server.kill();
   });
 
   it('keeps files across stop and resume', async () => {

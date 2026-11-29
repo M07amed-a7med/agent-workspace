@@ -26,7 +26,15 @@ export const DEFAULT_WORKING_DIRECTORY = '/workspace';
 /** The harness session plus the raw OpenSandbox handle for lifecycle calls. */
 export type OpenSandboxSession = HarnessV1NetworkSandboxSession & {
   readonly native: Sandbox;
+  /**
+   * A port's URL as Docker publishes it on this machine, for the browser.
+   * Unlike `getPortUrl`, never through the OpenSandbox server.
+   */
+  getHostPortUrl(port: number): Promise<string>;
 };
+
+/** Header that carries the OpenSandbox server's API key. */
+const API_KEY_HEADER = 'OPEN-SANDBOX-API-KEY';
 
 type SandboxSession = Experimental_SandboxSession;
 
@@ -341,10 +349,24 @@ export function wrapOpenSandbox(
   }): Promise<HarnessV1PortEndpoint> => {
     // Port 8080 gets its own host port; any other port is reached through the
     // sandbox's execd proxy, so the endpoint can include a /proxy/<port> path.
-    const { endpoint, headers } = await sandbox.getEndpoint(port);
-    return headers && Object.keys(headers).length > 0
-      ? { url: `${protocol}://${endpoint}`, headers }
-      : { url: `${protocol}://${endpoint}` };
+    // With useServerProxy, all of them go through the OpenSandbox server.
+    const endpoint = await sandbox.getEndpoint(port);
+    const headers = { ...endpoint.headers };
+    // The server wants its API key on proxied requests, as the SDK's own
+    // requests send it. It doesn't pass the key on to the sandbox.
+    const { apiKey, useServerProxy } = sandbox.connectionConfig;
+    if (useServerProxy && apiKey) headers[API_KEY_HEADER] = apiKey;
+    const url = `${protocol}://${endpoint.endpoint}`;
+    return Object.keys(headers).length > 0 ? { url, headers } : { url };
+  };
+
+  const getHostPortUrl = async (port: number) => {
+    const { endpoint } = await sandbox.sandboxes.getSandboxEndpoint(
+      sandbox.id,
+      port,
+      false,
+    );
+    return `http://${endpoint}`;
   };
 
   const fileAndProcessOperations: SandboxSession = {
@@ -381,6 +403,7 @@ export function wrapOpenSandbox(
     ports,
     getPortEndpoint,
     getPortUrl: async (options) => (await getPortEndpoint(options)).url,
+    getHostPortUrl,
     // Stopping pauses the container, so it can be resumed with its files.
     stop: async () => {
       const { status } = await sandbox.getInfo();

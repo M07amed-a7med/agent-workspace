@@ -8,7 +8,7 @@ const configSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   /**
    * Address the API listens on. It has no sign-in, so by default only this
-   * machine can reach it. In a container, set 0.0.0.0.
+   * machine can reach it. Its Docker image sets 0.0.0.0.
    */
   HOST: z.string().min(1).default('127.0.0.1'),
   DATABASE_URL: z.url(),
@@ -16,7 +16,14 @@ const configSchema = z.object({
   REDIS_URL: z.url().default('redis://localhost:6379'),
   /** OpenSandbox lifecycle server, as host:port. */
   OPEN_SANDBOX_DOMAIN: z.string().min(1).default('localhost:8090'),
-  OPEN_SANDBOX_API_KEY: z.string().min(1).optional(),
+  /** The OpenSandbox server's key (OPENSANDBOX_SERVER_API_KEY in compose). */
+  OPEN_SANDBOX_API_KEY: z.string().min(1),
+  /**
+   * Reach the sandboxes through the OpenSandbox server, not at their ports on
+   * 127.0.0.1. For the API in a container, where 127.0.0.1 is the container
+   * itself: docker-compose.yml turns this on.
+   */
+  OPEN_SANDBOX_USE_SERVER_PROXY: z.stringbool().default(false),
   /** Image every chat's sandbox starts from (built by `pnpm sandbox:image`). */
   SANDBOX_IMAGE: z.string().min(1).default('agent-workspace-sandbox:local'),
   /** Needed to run agents; the API starts without it, turns then fail clearly. */
