@@ -39,6 +39,11 @@ interface SessionOptions {
 export interface CreateOpenSandboxSessionOptions extends SessionOptions {
   connectionConfig: ConnectionConfig;
   image: string;
+  /**
+   * The sandbox's main process. OpenSandbox ignores the image's CMD and runs
+   * `tail -f /dev/null` unless this is set.
+   */
+  entrypoint?: string[];
   env?: Record<string, string>;
   metadata?: Record<string, string>;
   /** Server-side time to live. The sandbox is deleted when it runs out. */
@@ -58,6 +63,7 @@ export async function createOpenSandboxSession({
   image,
   ports,
   workingDirectory = DEFAULT_WORKING_DIRECTORY,
+  entrypoint,
   env,
   metadata,
   timeoutSeconds = 60 * 60,
@@ -67,6 +73,7 @@ export async function createOpenSandboxSession({
     Sandbox.create({
       connectionConfig,
       image,
+      entrypoint,
       env,
       metadata,
       timeoutSeconds,

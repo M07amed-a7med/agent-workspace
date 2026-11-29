@@ -37,22 +37,15 @@ const sandboxSession = await createOpenSandboxSession({
   connectionConfig: new ConnectionConfig({
     domain: process.env.OPEN_SANDBOX_DOMAIN ?? 'localhost:8090',
   }),
-  image: 'node:24-bookworm-slim',
+  // Built by `pnpm sandbox:image`, with Claude Code's setup already baked in.
+  image: process.env.SANDBOX_IMAGE ?? 'agent-workspace-sandbox:local',
+  entrypoint: ['sandbox-dev-server'],
   // The Claude Code bridge listens on the first port; 8080 is for previews.
   ports: [4100, 8080],
 });
 console.log(`Sandbox ${sandboxSession.id} ready after ${elapsed()}`);
 
 try {
-  // Claude Code's bootstrap installs its bridge with pnpm. The stock node:24
-  // image only ships Corepack, so turn pnpm on first. (The project's own
-  // sandbox image will come with pnpm built in.)
-  const pnpm = await sandboxSession.run({
-    command: 'corepack enable pnpm && pnpm --version',
-    env: { COREPACK_ENABLE_DOWNLOAD_PROMPT: '0' },
-  });
-  if (pnpm.exitCode !== 0) throw new Error(`pnpm setup failed: ${pnpm.stderr}`);
-
   console.log('Starting Claude Code inside the sandbox...');
   const session = await agent.createSession({ sandboxSession });
   console.log(`Agent session ready after ${elapsed()}\n`);
