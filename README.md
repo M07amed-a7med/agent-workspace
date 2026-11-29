@@ -1,44 +1,129 @@
 # Agent Workspace
 
-Chat with a real coding agent that builds an app inside its own sandbox, and watch the result live.
+Chat with a real coding agent, Claude Code or Pi, that builds a web app inside its own sandbox, and watch the app take shape in a live preview.
 
-Built with React (Vite), NestJS, the AI SDK harness and OpenSandbox.
+![A chat with Claude Code next to the live preview of the app it built](docs/screenshot.jpg)
 
-> Work in progress. The full setup guide, architecture and decisions come with the final docs.
+React (Vite) with shadcn/ui and AI Elements, a NestJS API, the AI SDK harness, OpenSandbox on Docker, Postgres and Redis.
 
-## Requirements
+## Set up (about 10 minutes)
 
-- Node 24. Run `nvm use` to pick the version in `.nvmrc`.
-- pnpm through Corepack: `corepack enable pnpm`.
-- Docker, running.
-
-## Run it
+You need Docker (running), Node 24 (`nvm use` picks the version in `.nvmrc`), pnpm through Corepack (`corepack enable pnpm`), and an Anthropic API key.
 
 ```bash
-cp .env.example .env
+cp .env.example .env   # then put your key in ANTHROPIC_API_KEY
 pnpm install
 pnpm dev
 ```
 
-`pnpm dev` starts Postgres, Redis and the OpenSandbox server with Docker Compose, waits until they are healthy, builds the sandbox image, then starts the API and the web app.
+Then open http://localhost:5173.
 
-The first run builds the sandbox image (about 3 minutes); later runs reuse Docker's cache. The image (`infra/sandbox-image`) has Node 24, pnpm, a Vite + React starter app whose dev server runs on port 8080 for the live preview, and the coding agents' setup already installed, so a new chat's agent starts in seconds.
+`pnpm dev` is the one command:
 
-- Web app: http://localhost:5173
-- API health check: http://localhost:4000/api/health
-- OpenSandbox server: http://localhost:8090/health
+1. It starts Postgres, Redis and the OpenSandbox server with Docker Compose, and waits until they're healthy.
+2. It builds the sandbox image when its inputs have changed.
+3. It runs the API on port 4000 and the web app on 5173.
 
-Stop the infrastructure with `pnpm infra:down`.
+The first run pulls the images and builds the sandbox image, which takes a few minutes; later runs start in seconds. `pnpm infra:down` stops the containers.
 
-The API applies pending database migrations when it starts. After changing `apps/api/src/database/schema.ts`, generate a migration with `pnpm --filter api db:generate`.
+## What's done
 
-## Layout
+**Must-haves: all of them.**
 
-| Path       | What it is                                 |
-| ---------- | ------------------------------------------ |
-| `apps/api` | NestJS API: chats, agent turns, sandboxes  |
-| `apps/web` | React app: chat UI and workspace panel     |
-| `infra`    | Local infrastructure and the sandbox image |
+| Must-have                                      | How                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| Create, open, rename and delete chats          | Sidebar; deleting a chat also deletes its sandbox                              |
+| Nothing lost on reload or API restart          | Chats and messages in Postgres; a restart mid-turn saves the reply so far      |
+| Agent and model per chat                       | Picker in the chat header (Claude Code or Pi; Sonnet, Opus or Haiku 5.5)       |
+| Text, reasoning and tool calls stream          | AI Elements: message, trace, code block; collapsible tool rows                 |
+| Stop keeps the partial answer                  | The API aborts the turn; the reply ends with "Stopped"                         |
+| A refresh mid-answer resumes                   | `resumable-stream` with Redis; `useChat({ resume: true })`                     |
+| Agent questions inline                         | The harness's `askUserQuestions` as a form; answering continues the turn       |
+| One sandbox per chat, on the harness interface | [`opensandbox-session.ts`](apps/api/src/sandbox/opensandbox-session.ts)        |
+| Follow-ups continue the same session           | The agent session's resume state is saved on the chat                          |
+| Sandbox status                                 | None, starting, ready or error, in the workspace panel                         |
+| File tree and read-only viewer                 | Files tab; paths can't leave the project folder                                |
+| Live preview                                   | Preview tab: the sandbox's Vite dev server, with hot reload                    |
+| Attach an image or file                        | Paperclip, paste or drop; saved in the sandbox, images also shown to the agent |
+
+**Stretch goals**
+
+| Stretch goal                 | State                                                                                                              |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Tokens and cost              | Per reply: tokens, cost from a price table, breakdown on hover. No running total per chat yet                      |
+| "Worked for…"                | Time per reply, including stopped replies. A reply continued after a question shows only the time after the answer |
+| Cloud-ready                  | [docs/CLOUD.md](docs/CLOUD.md)                                                                                     |
+| Fast first reply             | Partly: a prebuilt sandbox image with the agent's setup baked in. No warm pool                                     |
+| Keys never enter the sandbox | Partly: Pi runs outside the sandbox; Claude Code still gets the key                                                |
+
+**Edge cases tried by hand, with real agents**
+
+- Stopping in the middle of a tool call.
+- Reloading mid-answer, and while a question waits for its answer.
+- Sending the API a SIGTERM mid-turn: the reply so far is saved, and the agent remembers what it was doing.
+- Killing a chat's sandbox container: the next message starts a new sandbox, with a fresh agent session.
+
+What's missing and why: [DECISIONS.md](DECISIONS.md).
+
+## Architecture
+
+```text
+Browser (React, useChat, AI Elements)
+  │  HTTP + Server-Sent Events                       ┌───────────────────────────────┐
+  ▼                                                  │ OpenSandbox container per chat│
+NestJS API ── OpenSandbox server (Docker runtime) ──▶│ /workspace/app: Vite app      │
+  │  chats · turns · files · preview                 │ dev server :8080 ◀── preview  │
+  │  Pi runs here, in the API process                │ Claude Code + harness bridge  │
+  ├── Postgres: chats, messages, agent sessions      └───────────────────────────────┘
+  ├── Redis: resumable reply streams
+  └── Anthropic API
+```
+
+**A turn, step by step** ([`turns.service.ts`](apps/api/src/turns/turns.service.ts)):
+
+1. The browser posts only the newest message to `POST /api/chats/:id/messages`, because the agent keeps its own history. The API saves it.
+2. The API connects to the chat's sandbox, or creates one, and streams its status to the browser.
+3. Attachments are copied into the sandbox. The harness agent resumes the chat's session in that sandbox and streams the reply as AI SDK UI message chunks over Server-Sent Events.
+4. A copy of the stream runs through Redis, so a reloaded page can pick it up. It also keeps the turn running if the browser leaves.
+5. At the end, the agent session is detached and its resume state saved. The reply is saved together with its timing, tokens and cost.
+
+| Path                      | What it is                                                              |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `apps/api/src/sandbox`    | The harness sandbox interface on OpenSandbox, and the sandbox lifecycle |
+| `apps/api/src/turns`      | Agent turns: streaming, stop, attachments, usage                        |
+| `apps/api/src/agents`     | The agents and models on offer, and how each harness is set up          |
+| `apps/api/src/streams`    | Resumable streams with Redis                                            |
+| `apps/api/src/files`      | The read-only file browser                                              |
+| `apps/web/src/components` | The chat (`chat/`), the workspace panel, the pickers                    |
+| `infra`                   | Docker Compose config and the sandbox image                             |
+
+## Numbers
+
+**How they were measured.** The script [`scripts/measure.ts`](apps/api/scripts/measure.ts) (`pnpm --filter api measure`) runs against the running API.
+
+- Each run creates a chat, which gets a new sandbox, and sends two small coding tasks: "Add a button to src/App.tsx that counts clicks. Keep the change small.", then "Make that button blue."
+- The API records each turn's timings and token usage with the reply, and the script reads them back.
+- Medians of 2 runs per agent and model, on an Apple M5 with 24 GB, and Docker Desktop with 11 CPUs and 7.7 GB. The images were already pulled. The measurement itself cost $0.09.
+
+| Agent · model            | Turn      | Sandbox ready | First token | Whole turn | Tokens | Cost    |
+| ------------------------ | --------- | ------------- | ----------- | ---------- | ------ | ------- |
+| Claude Code · Sonnet 5.5 | new chat  | 1.1 s         | 5.5 s       | 10.1 s     | 56.1k  | $0.018  |
+|                          | follow-up | 0.1 s         | 2.8 s       | 5.7 s      | 38.5k  | $0.007  |
+| Claude Code · Haiku 5.5  | new chat  | 2.0 s         | 8.0 s       | 13.8 s     | 69.2k  | $0.002  |
+|                          | follow-up | 0.1 s         | 4.0 s       | 10.3 s     | 83.7k  | $0.0015 |
+| Pi · Sonnet 5.5          | new chat  | 1.7 s         | 3.3 s       | 8.5 s      | 8.0k   | $0.008  |
+|                          | follow-up | 0.1 s         | 2.0 s       | 5.3 s      | 6.1k   | $0.008  |
+| Pi · Haiku 5.5           | new chat  | 1.8 s         | 4.5 s       | 8.6 s      | 8.4k   | $0.0005 |
+|                          | follow-up | 0.1 s         | 2.7 s       | 6.3 s      | 10.2k  | $0.0006 |
+
+**What the columns mean**
+
+- **Sandbox ready:** from the message reaching the API until the chat's sandbox can be used. A new sandbox takes 1–2 s; reconnecting to a running one takes 0.1 s. On a new machine the first sandbox also waits for the image to download.
+- **First token:** from the message reaching the API until the first streamed text, thinking or tool call. For a new chat this includes starting the sandbox and the agent; follow-ups take 2–4 s. The brief's targets (under 2 s, and under 1 s for the sandbox) aren't met without a warm pool: see [DECISIONS.md](DECISIONS.md).
+- **Cost:** tokens times the published per-model prices in [`usage.ts`](apps/api/src/turns/usage.ts).
+  - Claude Code sends 40–80k tokens a turn (its system prompt, its tools, and several model calls); Pi sends 6–14k.
+  - So on Sonnet 5.5 a Claude Code turn costs 1–2 cents and a Pi turn under 1 cent. On Haiku 5.5, both cost a fraction of a cent.
+- **The prebuilt image:** baking the agents' setup into the sandbox image made Claude Code's first session start in 2.3 s instead of 129 s (measured with `pnpm --filter api smoke:claude`).
 
 ## Checks
 
@@ -46,15 +131,22 @@ The API applies pending database migrations when it starts. After changing `apps
 pnpm lint
 pnpm typecheck
 pnpm build
-pnpm test
+pnpm test          # unit tests, then end-to-end tests against Postgres and Redis
 ```
 
-These need the local infrastructure and the sandbox image (`pnpm infra:up && pnpm sandbox:image`):
+The end-to-end tests run the real API, database and streams with a scripted agent in place of Claude Code. GitHub Actions runs all of this on every push, and builds the sandbox image on a clean machine.
+
+With the infrastructure running (`pnpm infra:up && pnpm sandbox:image`), two more checks run in real sandboxes:
 
 ```bash
-# The OpenSandbox adapter and the sandbox image, in real sandboxes
-pnpm --filter api test:live
-
-# One real Claude Code turn inside a sandbox (needs ANTHROPIC_API_KEY in .env)
-pnpm --filter api smoke:claude
+pnpm --filter api test:live      # the sandbox adapter and the sandbox image
+pnpm --filter api smoke:claude   # one real Claude Code turn (needs the API key)
 ```
+
+The API applies pending database migrations when it starts. After changing [`schema.ts`](apps/api/src/database/schema.ts), run `pnpm --filter api db:generate`.
+
+## More
+
+- [DECISIONS.md](DECISIONS.md): trade-offs, what's not done, the next week
+- [docs/CLOUD.md](docs/CLOUD.md): running it on AWS or GCP
+- [AI_USAGE.md](AI_USAGE.md): how I used AI

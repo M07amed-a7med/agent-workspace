@@ -15,6 +15,7 @@
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "test:live": "vitest run --config ./vitest.config.live.ts",
     "smoke:claude": "node --env-file-if-exists=../../.env --import tsx scripts/smoke-claude-code.ts",
+    "measure": "node --import tsx scripts/measure.ts",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
