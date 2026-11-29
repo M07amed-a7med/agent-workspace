@@ -1,0 +1,62 @@
+// Typed calls to the NestJS API. The Vite dev server forwards /api to it.
+
+export interface Chat {
+  id: string;
+  title: string;
+  harness: string;
+  model: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'system' | 'user' | 'assistant';
+  parts: unknown[];
+  metadata?: unknown;
+}
+
+export interface ChatWithMessages extends Chat {
+  messages: ChatMessage[];
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`/api${path}`, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...init?.headers },
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      message?: string | string[];
+    } | null;
+    const message = Array.isArray(body?.message)
+      ? body.message.join(', ')
+      : (body?.message ?? response.statusText);
+    throw new ApiError(response.status, message);
+  }
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+export const api = {
+  listChats: () => request<Chat[]>('/chats'),
+  getChat: (id: string) => request<ChatWithMessages>(`/chats/${id}`),
+  createChat: (
+    body: { title?: string; harness?: string; model?: string } = {},
+  ) => request<Chat>('/chats', { method: 'POST', body: JSON.stringify(body) }),
+  updateChat: (id: string, body: { title?: string; model?: string }) =>
+    request<Chat>(`/chats/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  deleteChat: (id: string) =>
+    request<void>(`/chats/${id}`, { method: 'DELETE' }),
+};

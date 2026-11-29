@@ -1,0 +1,52 @@
+import { Link, useParams } from 'react-router';
+import { WorkspacePanel } from '@/components/workspace-panel';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { ApiError } from '@/lib/api';
+import { useChat } from '@/lib/chats';
+
+/** One chat: the conversation on the left, its workspace on the right. */
+export function ChatPage() {
+  const { chatId = '' } = useParams();
+  const chat = useChat(chatId);
+
+  if (chat.isPending) {
+    return (
+      <div className="flex-1 p-4">
+        <Skeleton className="h-6 w-48" />
+      </div>
+    );
+  }
+
+  if (chat.isError) {
+    const missing = chat.error instanceof ApiError && chat.error.status === 404;
+    return (
+      <div className="m-auto flex flex-col items-center gap-2 text-center">
+        <p>
+          {missing
+            ? 'This chat no longer exists.'
+            : 'Could not load this chat.'}
+        </p>
+        <Button asChild variant="link">
+          <Link to="/">Back to start</Link>
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-w-0 flex-1">
+      <section className="flex min-w-0 flex-1 flex-col">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+          <h1 className="truncate font-medium">{chat.data.title}</h1>
+          <Badge variant="secondary">{chat.data.model}</Badge>
+        </header>
+        <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+          Messages will appear here.
+        </div>
+      </section>
+      <WorkspacePanel />
+    </div>
+  );
+}
