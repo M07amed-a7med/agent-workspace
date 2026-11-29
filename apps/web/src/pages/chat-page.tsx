@@ -53,7 +53,7 @@ export function ChatPage() {
         {/* Keyed so each chat gets its own useChat state. */}
         <ChatThread key={chat.data.id} chat={chat.data} />
       </section>
-      <WorkspacePanel />
+      <WorkspacePanel chat={chat.data} />
     </div>
   );
 }

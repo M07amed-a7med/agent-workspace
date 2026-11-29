@@ -462,6 +462,7 @@ async function withAuthErrors<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-function shellQuote(value: string): string {
+/** Quotes a value as one shell word: 'it'\''s' for it's. */
+export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`;
 }

@@ -42,6 +42,24 @@ export function useRenameChat() {
   });
 }
 
+/**
+ * The files in a chat's sandbox. Keyed under the chat, so the refresh after
+ * each turn (which invalidates every chat query) reloads them too.
+ */
+export function useFiles(chatId: string) {
+  return useQuery({
+    queryKey: [...chatKeys.detail(chatId), 'files'],
+    queryFn: () => api.listFiles(chatId),
+  });
+}
+
+export function useFileContent(chatId: string, path: string) {
+  return useQuery({
+    queryKey: [...chatKeys.detail(chatId), 'files', path],
+    queryFn: () => api.readFile(chatId, path),
+  });
+}
+
 /** The agents and models a chat can use. Fixed while the app runs. */
 export function useCatalog() {
   return useQuery({

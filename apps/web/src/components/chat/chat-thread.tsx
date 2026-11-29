@@ -27,7 +27,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@/components/ui/message-scroller';
-import { api, type ChatWithMessages } from '@/lib/api';
+import { api, type ChatWithMessages, type SandboxStatus } from '@/lib/api';
 import { chatKeys } from '@/lib/chats';
 import { getErrorMessage, getMessageText, isQuestion } from '@/lib/messages';
 import { AssistantMessage, Pending } from './assistant-message';
@@ -46,8 +46,8 @@ const EXAMPLE_PROMPTS = [
  */
 export function ChatThread({ chat }: { chat: ChatWithMessages }) {
   const queryClient = useQueryClient();
-  const [sandboxStatus, setSandboxStatus] = useState<string>();
-  // The title, the sidebar order and the sandbox status change during a turn.
+  // The title, the sidebar order, the sandbox status and the files change
+  // during a turn.
   const refreshChats = () =>
     void queryClient.invalidateQueries({ queryKey: chatKeys.all });
 
@@ -76,13 +76,17 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
     // Once the agent's questions have answers, send the reply back so the
     // paused turn continues.
     sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
-    // Transient parts the API sends while it prepares the sandbox.
+    // Transient parts with the sandbox's status. It goes straight into the
+    // cached chat, which this thread and the workspace panel show.
     onData: (part) => {
       if (part.type !== 'data-sandbox') return;
-      const { status } = part.data as { status: string };
-      setSandboxStatus(status);
-      // The API has saved the message and named the chat by now.
-      if (status === 'starting') refreshChats();
+      const { status } = part.data as { status: SandboxStatus };
+      queryClient.setQueryData<ChatWithMessages>(
+        chatKeys.detail(chat.id),
+        (cached) => cached && { ...cached, sandboxStatus: status },
+      );
+      // The API has also saved the message and named the chat by now.
+      refreshChats();
     },
     onFinish: () => refreshChats(),
   });
@@ -181,7 +185,7 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
                         {/* Until the reply exists; then it shows its own. */}
                         {last && isUser && status === 'submitted' && (
                           <Pending>
-                            {sandboxStatus === 'starting'
+                            {chat.sandboxStatus === 'starting'
                               ? 'Preparing the sandbox…'
                               : 'Starting the agent…'}
                           </Pending>

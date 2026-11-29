@@ -82,19 +82,19 @@ export class TurnsService implements BeforeApplicationShutdown {
       // Persistence mode: onEnd receives the complete assistant message.
       originalMessages: upsert(history, message),
       execute: async ({ writer }) => {
-        // Transient parts reach the browser but aren't saved in the message.
-        writer.write({
-          type: 'data-sandbox',
-          data: { status: 'starting' },
-          transient: true,
-        });
-        const { sandbox, created } = await this.sandboxes.acquire(chat);
+        // The sandbox's status goes to the browser as it changes ("starting"
+        // only when a new one is created). Transient parts aren't saved in
+        // the message.
+        const { sandbox, created } = await this.sandboxes.acquire(
+          chat,
+          (status) =>
+            writer.write({
+              type: 'data-sandbox',
+              data: { status },
+              transient: true,
+            }),
+        );
         timing.sandboxReady();
-        writer.write({
-          type: 'data-sandbox',
-          data: { status: 'ready' },
-          transient: true,
-        });
 
         const agent = this.agents.get(chat.harness as HarnessId, chat.model);
         // A new sandbox has none of the old session's files, so start fresh.

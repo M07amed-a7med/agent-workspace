@@ -49,10 +49,12 @@ export class SandboxService implements OnApplicationShutdown {
 
   /**
    * Returns the chat's sandbox, ready to use. `created` is true when this is
-   * a new sandbox, so the agent must start a new session in it.
+   * a new sandbox, so the agent must start a new session in it. `onStatus`
+   * hears each status change, to pass on to the browser.
    */
   async acquire(
     chat: Chat,
+    onStatus: (status: 'starting' | 'ready') => void = () => {},
   ): Promise<{ sandbox: OpenSandboxSession; created: boolean }> {
     if (chat.sandboxId) {
       try {
@@ -63,6 +65,7 @@ export class SandboxService implements OnApplicationShutdown {
         });
         await sandbox.native.renew(SANDBOX_TTL_SECONDS);
         await this.setStatus(chat.id, 'ready');
+        onStatus('ready');
         return { sandbox, created: false };
       } catch (error) {
         if (!isNotFound(error)) return this.fail(chat.id, error);
@@ -74,6 +77,7 @@ export class SandboxService implements OnApplicationShutdown {
     }
 
     await this.setStatus(chat.id, 'starting');
+    onStatus('starting');
     try {
       const sandbox = await createOpenSandboxSession({
         connectionConfig: this.connectionConfig,
@@ -91,9 +95,32 @@ export class SandboxService implements OnApplicationShutdown {
           sandboxError: null,
         })
         .where(eq(chats.id, chat.id));
+      onStatus('ready');
       return { sandbox, created: true };
     } catch (error) {
       return this.fail(chat.id, error);
+    }
+  }
+
+  /**
+   * The chat's sandbox if it still exists, without creating one: for reading
+   * its files. Null when the chat has none, or when it has gone (then the
+   * chat's status says so, and its next message starts a new one).
+   */
+  async connect(
+    chat: Pick<Chat, 'id' | 'sandboxId'>,
+  ): Promise<OpenSandboxSession | null> {
+    if (!chat.sandboxId) return null;
+    try {
+      return await resumeOpenSandboxSession({
+        connectionConfig: this.connectionConfig,
+        sandboxId: chat.sandboxId,
+        ports: SANDBOX_PORTS,
+      });
+    } catch (error) {
+      if (!isNotFound(error)) throw error;
+      await this.setStatus(chat.id, 'none');
+      return null;
     }
   }
 

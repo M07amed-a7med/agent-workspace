@@ -157,11 +157,14 @@ function fakeAgent(reply: string) {
   };
 }
 
+/** A running sandbox for every chat: it reports "ready" like the real one. */
 const fakeSandboxes = {
-  acquire: vi.fn(async () => ({
-    sandbox: {},
-    created: false,
-  })),
+  acquire: vi.fn(
+    async (_chat: unknown, onStatus?: (status: 'ready') => void) => {
+      onStatus?.('ready');
+      return { sandbox: {}, created: false };
+    },
+  ),
   destroy: vi.fn(),
 };
 
