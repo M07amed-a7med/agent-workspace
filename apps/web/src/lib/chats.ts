@@ -42,6 +42,31 @@ export function useRenameChat() {
   });
 }
 
+/** The agents and models a chat can use. Fixed while the app runs. */
+export function useCatalog() {
+  return useQuery({
+    queryKey: ['catalog'],
+    queryFn: api.getCatalog,
+    staleTime: Infinity,
+  });
+}
+
+export function useChangeAgent() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      harness,
+      model,
+    }: {
+      id: string;
+      harness: string;
+      model: string;
+    }) => api.updateChat(id, { harness, model }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: chatKeys.all }),
+  });
+}
+
 export function useDeleteChat() {
   const queryClient = useQueryClient();
   return useMutation({

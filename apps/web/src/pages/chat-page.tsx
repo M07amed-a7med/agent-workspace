@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router';
+import { AgentPicker } from '@/components/agent-picker';
 import { ChatThread } from '@/components/chat/chat-thread';
 import { WorkspacePanel } from '@/components/workspace-panel';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError } from '@/lib/api';
@@ -43,7 +43,12 @@ export function ChatPage() {
       <section className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
           <h1 className="truncate font-medium">{chat.data.title}</h1>
-          <Badge variant="secondary">{chat.data.model}</Badge>
+          <div className="ml-auto shrink-0">
+            <AgentPicker
+              chat={chat.data}
+              started={chat.data.messages.length > 0}
+            />
+          </div>
         </header>
         {/* Keyed so each chat gets its own useChat state. */}
         <ChatThread key={chat.data.id} chat={chat.data} />

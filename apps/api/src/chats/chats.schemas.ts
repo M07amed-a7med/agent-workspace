@@ -22,13 +22,16 @@ export const createChatSchema = z
 export const updateChatSchema = z
   .object({
     title: titleSchema.optional(),
+    /** Only before the chat's first message (see ChatsService.update). */
+    harness: z.enum(HARNESS_IDS).optional(),
     model: z.string().min(1).optional(),
   })
   .refine(
-    (update) => update.title !== undefined || update.model !== undefined,
-    {
-      message: 'Send a title or a model to change.',
-    },
+    (update) =>
+      update.title !== undefined ||
+      update.harness !== undefined ||
+      update.model !== undefined,
+    { message: 'Send a title, an agent or a model to change.' },
   );
 
 export type CreateChat = z.infer<typeof createChatSchema>;

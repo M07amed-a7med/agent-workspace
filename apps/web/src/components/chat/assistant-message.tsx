@@ -113,6 +113,9 @@ function toBlocks(parts: Part[]): Block[] {
       blocks.push({ kind: 'question', part: part as ToolPart, key });
       return;
     }
+    // The harness also reports each file Pi writes as a `fileChange` event;
+    // the edit itself is already shown.
+    if (part.type === 'dynamic-tool' && part.toolName === 'fileChange') return;
     const isStep =
       part.type === 'reasoning' ||
       part.type === 'dynamic-tool' ||

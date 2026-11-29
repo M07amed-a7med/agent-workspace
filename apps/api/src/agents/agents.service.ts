@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { HarnessAgent } from '@ai-sdk/harness/agent';
 import { createClaudeCode } from '@ai-sdk/harness-claude-code';
+import { createPi } from '@ai-sdk/harness-pi';
 import { getConfig } from '../config.js';
 import type { HarnessId } from './catalog.js';
 
@@ -28,15 +29,7 @@ export class AgentsService {
     let agent = this.agents.get(key);
     if (!agent) {
       agent = new HarnessAgent({
-        harness: createClaudeCode({
-          auth: 'direct',
-          // Commands in the sandbox run as root. Claude Code only skips its
-          // permission prompts as root when told it is inside a sandbox; the
-          // container is the isolation boundary.
-          env: { IS_SANDBOX: '1' },
-          // Stops a runaway reply before it costs more than this.
-          maxBudgetUsd: getConfig().MAX_TURN_COST_USD,
-        }),
+        harness: createHarness(harness),
         model,
         instructions: AGENT_INSTRUCTIONS,
         // Every agent works in /workspace/app, the starter app's folder.
@@ -45,5 +38,26 @@ export class AgentsService {
       this.agents.set(key, agent);
     }
     return agent;
+  }
+}
+
+function createHarness(harness: HarnessId) {
+  switch (harness) {
+    // Claude Code runs inside the sandbox, behind a small bridge the harness
+    // starts there (baked into the sandbox image).
+    case 'claude-code':
+      return createClaudeCode({
+        auth: 'direct',
+        // Commands in the sandbox run as root. Claude Code only skips its
+        // permission prompts as root when told it is inside a sandbox; the
+        // container is the isolation boundary.
+        env: { IS_SANDBOX: '1' },
+        // Stops a runaway reply before it costs more than this.
+        maxBudgetUsd: getConfig().MAX_TURN_COST_USD,
+      });
+    // Pi runs here in the API process and uses the sandbox only as its
+    // filesystem and shell, so the API key never enters the sandbox.
+    case 'pi':
+      return createPi({ auth: 'anthropic' });
   }
 }

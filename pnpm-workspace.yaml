@@ -13,9 +13,13 @@ engineStrict: true
 # - ai: ships coding-agent skills; we don't install them into the repo.
 # - esbuild (used by tsx): its script only re-checks the binary that pnpm
 #   already installs from the platform package.
+# - protobufjs (from Pi's Google provider, which we don't use): its script
+#   isn't needed to run.
 permissions:
   ai:
     skills: false
 
+  protobufjs:
+    build: false
 allowBuilds:
   esbuild: false

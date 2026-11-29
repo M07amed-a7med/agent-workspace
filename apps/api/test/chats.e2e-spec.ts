@@ -96,6 +96,56 @@ describe('/api/chats (e2e)', () => {
       .expect(404);
   });
 
+  it('lists the agents and their models', async () => {
+    const { body } = await api().get('/api/catalog').expect(200);
+
+    expect(body.map((harness: { id: string }) => harness.id)).toEqual([
+      'claude-code',
+      'pi',
+    ]);
+    expect(body[1].models[0]).toEqual({
+      id: 'anthropic/claude-sonnet-5-5',
+      label: 'Sonnet 5.5',
+    });
+  });
+
+  it('changes the agent only before the first message', async () => {
+    const chat = await createChat();
+
+    // A new agent comes with its default model.
+    const { body } = await api()
+      .patch(`/api/chats/${chat.id}`)
+      .send({ harness: 'pi' })
+      .expect(200);
+    expect(body).toMatchObject({
+      harness: 'pi',
+      model: 'anthropic/claude-sonnet-5-5',
+    });
+    // A model must belong to the chat's agent.
+    await api()
+      .patch(`/api/chats/${chat.id}`)
+      .send({ model: 'claude-opus-5-5' })
+      .expect(400);
+
+    // Once the chat has messages, the model can still change, the agent not.
+    await getDatabase(app)
+      .insert(messages)
+      .values({
+        id: 'm1',
+        chatId: chat.id,
+        role: 'user',
+        parts: [{ type: 'text', text: 'Hi' }],
+      });
+    await api()
+      .patch(`/api/chats/${chat.id}`)
+      .send({ model: 'anthropic/claude-haiku-5-5' })
+      .expect(200);
+    await api()
+      .patch(`/api/chats/${chat.id}`)
+      .send({ harness: 'claude-code' })
+      .expect(409);
+  });
+
   it('deletes a chat together with its messages', async () => {
     const chat = await createChat();
     await getDatabase(app)

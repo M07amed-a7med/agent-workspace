@@ -22,12 +22,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import type { Chat } from '@/lib/api';
-import { useDeleteChat, useRenameChat } from '@/lib/chats';
+import { useCatalog, useDeleteChat, useRenameChat } from '@/lib/chats';
 import { cn } from '@/lib/utils';
-
-const HARNESS_LABELS: Record<string, string> = {
-  'claude-code': 'Claude Code',
-};
 
 /** One chat in the sidebar: open it, rename it inline, or delete it. */
 export function ChatListItem({ chat }: { chat: Chat }) {
@@ -35,6 +31,7 @@ export function ChatListItem({ chat }: { chat: Chat }) {
   const { chatId } = useParams();
   const rename = useRenameChat();
   const remove = useDeleteChat();
+  const harness = useCatalog().data?.find((entry) => entry.id === chat.harness);
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   // Escape cancels the edit; the input's blur must then not save.
@@ -96,7 +93,7 @@ export function ChatListItem({ chat }: { chat: Chat }) {
       >
         <span className="w-full truncate">{chat.title}</span>
         <Badge variant="outline" className="font-normal">
-          {HARNESS_LABELS[chat.harness] ?? chat.harness}
+          {harness?.label ?? chat.harness}
         </Badge>
       </NavLink>
 

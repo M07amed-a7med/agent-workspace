@@ -1,12 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import { asc, desc, eq } from 'drizzle-orm';
-import { defaultModelOf, isModelOf } from '../agents/catalog.js';
+import {
+  defaultModelOf,
+  isModelOf,
+  type HarnessId,
+} from '../agents/catalog.js';
 import type { Database } from '../database/database.js';
 import { chats, messages } from '../database/schema.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
@@ -75,18 +80,38 @@ export class ChatsService {
     return chat;
   }
 
+  /**
+   * Renames a chat or changes its agent or model. The model can change at
+   * any time: it is a setting of each turn. The agent can only change before
+   * the first message, as the agent's session can't move to another agent.
+   */
   async update(id: string, input: UpdateChat) {
-    if (input.model !== undefined) {
-      const chat = await this.findOrThrow(id);
-      if (!isModelOf(chat.harness, input.model)) {
-        throw new BadRequestException(
-          `Model ${input.model} is not available for ${chat.harness}.`,
+    const changes: Partial<typeof chats.$inferInsert> = {
+      title: input.title,
+      updatedAt: new Date(),
+    };
+    if (input.harness !== undefined || input.model !== undefined) {
+      const current = await this.findOrThrow(id);
+      const harness = input.harness ?? (current.harness as HarnessId);
+      if (harness !== current.harness && (await this.hasMessages(id))) {
+        throw new ConflictException(
+          'The agent can only change before the first message.',
         );
       }
+      // A newly picked agent starts with its default model.
+      const model =
+        input.model ??
+        (harness === current.harness ? current.model : defaultModelOf(harness));
+      if (!isModelOf(harness, model)) {
+        throw new BadRequestException(
+          `Model ${model} is not available for ${harness}.`,
+        );
+      }
+      Object.assign(changes, { harness, model });
     }
     const [chat] = await this.db
       .update(chats)
-      .set({ ...input, updatedAt: new Date() })
+      .set(changes)
       .where(eq(chats.id, id))
       .returning(publicColumns);
     if (!chat) throw new NotFoundException(`Chat ${id} not found.`);
@@ -122,5 +147,14 @@ export class ChatsService {
       .where(eq(chats.id, id));
     if (!chat) throw new NotFoundException(`Chat ${id} not found.`);
     return chat;
+  }
+
+  private async hasMessages(chatId: string): Promise<boolean> {
+    const [message] = await this.db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(eq(messages.chatId, chatId))
+      .limit(1);
+    return message !== undefined;
   }
 }

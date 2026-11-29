@@ -20,6 +20,13 @@ export interface ChatWithMessages extends Chat {
   messages: ChatMessage[];
 }
 
+/** A coding agent a chat can use, with its models (GET /api/catalog). */
+export interface Harness {
+  id: string;
+  label: string;
+  models: { id: string; label: string }[];
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -52,13 +59,17 @@ export const api = {
   createChat: (
     body: { title?: string; harness?: string; model?: string } = {},
   ) => request<Chat>('/chats', { method: 'POST', body: JSON.stringify(body) }),
-  updateChat: (id: string, body: { title?: string; model?: string }) =>
+  updateChat: (
+    id: string,
+    body: { title?: string; harness?: string; model?: string },
+  ) =>
     request<Chat>(`/chats/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(body),
     }),
   deleteChat: (id: string) =>
     request<void>(`/chats/${id}`, { method: 'DELETE' }),
+  getCatalog: () => request<Harness[]>('/catalog'),
   /** Stops the agent's turn; the reply so far is kept. */
   stopTurn: (id: string) =>
     request<void>(`/chats/${id}/stop`, { method: 'POST' }),
