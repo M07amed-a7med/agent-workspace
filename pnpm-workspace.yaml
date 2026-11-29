@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+
+# Write exact versions when adding dependencies. The brief asks for pinned
+# versions because the AI SDK harness packages change quickly.
+saveExact: true
+
+# Refuse to install on an unsupported Node version (see "engines" and .nvmrc).
+engineStrict: true
