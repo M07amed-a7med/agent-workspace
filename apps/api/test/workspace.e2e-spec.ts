@@ -1,13 +1,18 @@
 import type { INestApplication } from '@nestjs/common';
 import { eq } from 'drizzle-orm';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { chats } from '../src/database/schema.js';
+import type { OpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 import { SandboxService } from '../src/sandbox/sandbox.service.js';
 import { createTestApp, getDatabase, resetDatabase } from './test-app.js';
 
-// The real API and database, with a fake sandbox that answers like one: `find`
-// lists the project, `realpath` follows paths, and two files exist.
+// The workspace panel's API: the sandbox's files and its app preview. The real
+// API and database, with a fake sandbox that answers like one: `find` lists
+// the project, `realpath` follows paths, two files exist, and the app's dev
+// server is a small local HTTP server.
 
 const FILES: Record<string, Uint8Array> = {
   '/workspace/app/src/App.tsx': new TextEncoder().encode(
@@ -15,6 +20,8 @@ const FILES: Record<string, Uint8Array> = {
   ),
   '/workspace/app/logo.png': new Uint8Array([137, 80, 78, 71, 0, 1, 2]),
 };
+
+let previewUrl = '';
 
 const fakeSandbox = {
   run: async ({ command }: { command: string }) => {
@@ -38,9 +45,18 @@ const fakeSandbox = {
   stat: async ({ path }: { path: string }) =>
     FILES[path] ? { type: 'file', size: FILES[path].length } : null,
   readBinaryFile: async ({ path }: { path: string }) => FILES[path] ?? null,
-};
+  getPortUrl: async () => previewUrl,
+} as unknown as OpenSandboxSession;
 
-describe('/api/chats/:id/files (e2e)', () => {
+/** Starts an HTTP server on a free port and returns it with its URL. */
+async function listen(): Promise<{ server: Server; url: string }> {
+  const server = createServer((_request, response) => response.end('app'));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as AddressInfo;
+  return { server, url: `http://127.0.0.1:${port}` };
+}
+
+describe('workspace: files and preview (e2e)', () => {
   let app: INestApplication<App>;
   const api = () => request(app.getHttpServer());
 
@@ -55,12 +71,10 @@ describe('/api/chats/:id/files (e2e)', () => {
   };
 
   beforeAll(async () => {
-    app = await createTestApp((builder) =>
-      builder.overrideProvider(SandboxService).useValue({
-        connect: async (chat: { sandboxId: string | null }) =>
-          chat.sandboxId ? fakeSandbox : null,
-        destroy: async () => {},
-      }),
+    app = await createTestApp();
+    // The real SandboxService, except that its sandbox is the fake above.
+    vi.spyOn(app.get(SandboxService), 'connect').mockImplementation(
+      async (chat) => (chat.sandboxId ? fakeSandbox : null),
     );
   });
 
@@ -114,11 +128,31 @@ describe('/api/chats/:id/files (e2e)', () => {
     await read('missing.txt').expect(404);
   });
 
-  it('answers 409 when the chat has no sandbox yet', async () => {
+  it('gives the preview URL, and whether the dev server answers yet', async () => {
+    const chat = await createChatWithSandbox();
+    const devServer = await listen();
+    previewUrl = devServer.url;
+
+    const { body: up } = await api()
+      .get(`/api/chats/${chat.id}/preview`)
+      .expect(200);
+    expect(up).toEqual({ url: devServer.url, up: true });
+
+    // Stopped: nothing listens on that port any more.
+    await new Promise((resolve) => devServer.server.close(resolve));
+    const { body: down } = await api()
+      .get(`/api/chats/${chat.id}/preview`)
+      .expect(200);
+    expect(down).toEqual({ url: devServer.url, up: false });
+  });
+
+  it('answers 409 without a sandbox and 404 for unknown chats', async () => {
     const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+    const unknown = '00000000-0000-4000-8000-000000000000';
 
     const { body } = await api().get(`/api/chats/${chat.id}/files`).expect(409);
-
     expect(body.message).toMatch(/no running sandbox/);
+    await api().get(`/api/chats/${chat.id}/preview`).expect(409);
+    await api().get(`/api/chats/${unknown}/preview`).expect(404);
   });
 });

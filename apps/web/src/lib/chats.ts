@@ -43,6 +43,18 @@ export function useRenameChat() {
 }
 
 /**
+ * Where the chat's app runs. Until its dev server answers (a moment after
+ * the sandbox starts), it asks again every two seconds.
+ */
+export function usePreview(chatId: string) {
+  return useQuery({
+    queryKey: [...chatKeys.detail(chatId), 'preview'],
+    queryFn: () => api.getPreview(chatId),
+    refetchInterval: (query) => (query.state.data?.up ? false : 2_000),
+  });
+}
+
+/**
  * The files in a chat's sandbox. Keyed under the chat, so the refresh after
  * each turn (which invalidates every chat query) reloads them too.
  */

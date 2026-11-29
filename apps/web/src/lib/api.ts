@@ -92,6 +92,8 @@ export const api = {
   deleteChat: (id: string) =>
     request<void>(`/chats/${id}`, { method: 'DELETE' }),
   getCatalog: () => request<Harness[]>('/catalog'),
+  getPreview: (id: string) =>
+    request<{ url: string; up: boolean }>(`/chats/${id}/preview`),
   listFiles: (id: string) => request<FileEntry[]>(`/chats/${id}/files`),
   readFile: (id: string, path: string) =>
     request<FileContent>(

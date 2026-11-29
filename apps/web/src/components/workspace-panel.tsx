@@ -1,4 +1,5 @@
 import { FileBrowser } from '@/components/file-browser';
+import { PreviewPane } from '@/components/preview-pane';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { Chat, SandboxStatus } from '@/lib/api';
 import { cn } from '@/lib/utils';
@@ -13,6 +14,7 @@ const STATUS: Record<SandboxStatus, { label: string; dot: string }> = {
 /** The chat's sandbox: its status, a live preview of the app, and its files. */
 export function WorkspacePanel({ chat }: { chat: Chat }) {
   const status = STATUS[chat.sandboxStatus];
+  const ready = chat.sandboxStatus === 'ready';
   return (
     <aside className="hidden w-2/5 max-w-2xl min-w-80 flex-col border-l lg:flex">
       <Tabs
@@ -32,26 +34,30 @@ export function WorkspacePanel({ chat }: { chat: Chat }) {
             {status.label}
           </span>
         </div>
+        {/* Kept mounted while hidden, so switching tabs doesn't reload the app. */}
         <TabsContent
           value="preview"
-          className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground"
+          forceMount
+          className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
         >
-          The live preview appears once the agent starts working.
+          {ready ? <PreviewPane chatId={chat.id} /> : <NotReady chat={chat} />}
         </TabsContent>
         <TabsContent value="files" className="flex min-h-0 flex-1 flex-col">
-          {chat.sandboxStatus === 'ready' ? (
-            <FileBrowser chatId={chat.id} />
-          ) : (
-            <p className="m-auto max-w-64 p-6 text-center text-sm text-muted-foreground">
-              {chat.sandboxStatus === 'error'
-                ? `The sandbox failed: ${chat.sandboxError ?? 'unknown error'}`
-                : chat.sandboxStatus === 'starting'
-                  ? 'The sandbox is starting…'
-                  : 'No sandbox yet. Send a message and the agent gets one.'}
-            </p>
-          )}
+          {ready ? <FileBrowser chatId={chat.id} /> : <NotReady chat={chat} />}
         </TabsContent>
       </Tabs>
     </aside>
+  );
+}
+
+function NotReady({ chat }: { chat: Chat }) {
+  return (
+    <p className="m-auto max-w-64 p-6 text-center text-sm text-muted-foreground">
+      {chat.sandboxStatus === 'error'
+        ? `The sandbox failed: ${chat.sandboxError ?? 'unknown error'}`
+        : chat.sandboxStatus === 'starting'
+          ? 'The sandbox is starting…'
+          : 'No sandbox yet. Send a message and the agent gets one.'}
+    </p>
   );
 }

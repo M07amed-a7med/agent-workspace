@@ -1,4 +1,10 @@
-import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  type OnApplicationShutdown,
+} from '@nestjs/common';
 import { InjectDrizzle } from '@nestjs/drizzle';
 import {
   ConnectionConfig,
@@ -14,8 +20,11 @@ import {
   type OpenSandboxSession,
 } from './opensandbox-session.js';
 
-/** Claude Code's bridge listens on the first port; 8080 is the app preview. */
-export const SANDBOX_PORTS = [4100, 8080];
+/** The app's Vite dev server, which the preview shows. */
+export const PREVIEW_PORT = 8080;
+
+/** Claude Code's bridge listens on the first port. */
+export const SANDBOX_PORTS = [4100, PREVIEW_PORT];
 
 /** How long a sandbox lives without a new message. Each turn renews it. */
 const SANDBOX_TTL_SECONDS = 6 * 60 * 60;
@@ -124,6 +133,36 @@ export class SandboxService implements OnApplicationShutdown {
     }
   }
 
+  /**
+   * The chat's running sandbox, for its files and preview. 404 for an
+   * unknown chat, 409 when it has no running sandbox.
+   */
+  async running(chatId: string): Promise<OpenSandboxSession> {
+    const [chat] = await this.db
+      .select({ id: chats.id, sandboxId: chats.sandboxId })
+      .from(chats)
+      .where(eq(chats.id, chatId));
+    if (!chat) throw new NotFoundException(`Chat ${chatId} not found.`);
+    const sandbox = await this.connect(chat);
+    if (!sandbox) {
+      throw new ConflictException(
+        'This chat has no running sandbox. Send a message to start one.',
+      );
+    }
+    return sandbox;
+  }
+
+  /**
+   * Where the browser can load the chat's app: OpenSandbox maps the sandbox's
+   * port 8080 to a port on the host. `up` says whether the dev server
+   * answers yet; it needs a moment after the sandbox starts.
+   */
+  async preview(chatId: string): Promise<{ url: string; up: boolean }> {
+    const sandbox = await this.running(chatId);
+    const url = await sandbox.getPortUrl({ port: PREVIEW_PORT });
+    return { url, up: await answers(url) };
+  }
+
   /** Deletes a sandbox. Missing sandboxes are fine. */
   async destroy(sandboxId: string): Promise<void> {
     try {
@@ -153,6 +192,17 @@ export class SandboxService implements OnApplicationShutdown {
       .set({ sandboxStatus: 'error', sandboxError: message })
       .where(eq(chats.id, chatId));
     throw error;
+  }
+}
+
+/** Whether a web server answers at `url`, within two seconds. */
+async function answers(url: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(2_000) });
+    await response.body?.cancel();
+    return response.status < 500;
+  } catch {
+    return false;
   }
 }
 

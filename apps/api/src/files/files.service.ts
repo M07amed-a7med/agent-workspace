@@ -1,18 +1,10 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectDrizzle } from '@nestjs/drizzle';
-import { eq } from 'drizzle-orm';
 import { posix } from 'node:path';
-import type { Database } from '../database/database.js';
-import { chats } from '../database/schema.js';
-import {
-  shellQuote,
-  type OpenSandboxSession,
-} from '../sandbox/opensandbox-session.js';
+import { shellQuote } from '../sandbox/opensandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
 
 /** The project folder in every sandbox, where the agents work. */
@@ -45,14 +37,11 @@ export type FileContent =
  */
 @Injectable()
 export class FilesService {
-  constructor(
-    @InjectDrizzle() private readonly db: Database,
-    private readonly sandboxes: SandboxService,
-  ) {}
+  constructor(private readonly sandboxes: SandboxService) {}
 
   /** The project's files and folders, without dependencies and git data. */
   async list(chatId: string): Promise<FileEntry[]> {
-    const sandbox = await this.open(chatId);
+    const sandbox = await this.sandboxes.running(chatId);
     // One command for the whole tree: type, size and path of each entry.
     const { stdout } = await sandbox.run({
       command:
@@ -66,7 +55,7 @@ export class FilesService {
   /** One file's text, or why it isn't shown. */
   async read(chatId: string, path: string): Promise<FileContent> {
     const relative = toProjectPath(path);
-    const sandbox = await this.open(chatId);
+    const sandbox = await this.sandboxes.running(chatId);
     const resolved = await sandbox.run({
       command: `realpath -e -- ${shellQuote(posix.join(PROJECT_ROOT, relative))}`,
     });
@@ -107,22 +96,6 @@ export class FilesService {
       size: info.size,
       content: new TextDecoder().decode(bytes),
     };
-  }
-
-  /** The chat's sandbox. 404 for an unknown chat, 409 when it has none. */
-  private async open(chatId: string): Promise<OpenSandboxSession> {
-    const [chat] = await this.db
-      .select({ id: chats.id, sandboxId: chats.sandboxId })
-      .from(chats)
-      .where(eq(chats.id, chatId));
-    if (!chat) throw new NotFoundException(`Chat ${chatId} not found.`);
-    const sandbox = await this.sandboxes.connect(chat);
-    if (!sandbox) {
-      throw new ConflictException(
-        'This chat has no running sandbox. Send a message to start one.',
-      );
-    }
-    return sandbox;
   }
 }
 
