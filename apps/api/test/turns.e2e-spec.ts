@@ -1,5 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
-import { simulateReadableStream, streamText } from 'ai';
+import {
+  jsonSchema,
+  simulateReadableStream,
+  streamText,
+  tool,
+  type ModelMessage,
+  type ToolSet,
+} from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { eq } from 'drizzle-orm';
 import { setTimeout } from 'node:timers/promises';
@@ -77,14 +84,75 @@ function endlessReply(
   });
 }
 
+/** What the harness's askUserQuestions tool gets from Claude Code. */
+const QUESTIONS = {
+  allowPartialAnswers: true,
+  questions: [
+    {
+      id: 'question-1',
+      question: 'Which framework?',
+      options: [
+        { id: 'option-1', label: 'React' },
+        { id: 'option-2', label: 'Vue' },
+      ],
+    },
+  ],
+};
+
+/**
+ * A reply that asks the user a question. The tool has no execute, as with
+ * the harness, so the turn ends waiting for the answer.
+ */
+function questionReply() {
+  return streamText({
+    model: new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            {
+              type: 'tool-call',
+              toolCallId: 'q1',
+              toolName: 'askUserQuestions',
+              input: JSON.stringify(QUESTIONS),
+            },
+            {
+              type: 'finish',
+              finishReason: { unified: 'tool-calls', raw: undefined },
+              usage: {
+                inputTokens: {
+                  total: 10,
+                  noCache: 10,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: { total: 5, text: 5, reasoning: 0 },
+              },
+            },
+          ],
+        }),
+      }),
+    }),
+    tools: questionTools,
+    prompt: 'ignored',
+  });
+}
+
+const questionTools: ToolSet = {
+  askUserQuestions: tool({ inputSchema: jsonSchema({ type: 'object' }) }),
+};
+
 /** A HarnessAgent stand-in whose reply is always `reply`. */
 function fakeAgent(reply: string) {
   return {
     createSession: vi.fn(async () => ({
       detach: async () => ({ fake: 'resume-state' }),
     })),
-    stream: vi.fn(async (_options: { abortSignal?: AbortSignal }) =>
-      replyStream([reply]),
+    stream: vi.fn(
+      async (_options: {
+        abortSignal?: AbortSignal;
+        messages?: ModelMessage[];
+      }) => replyStream([reply]),
     ),
   };
 }
@@ -129,7 +197,11 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
   const getChat = async (id: string) =>
     (await api().get(`/api/chats/${id}`).expect(200)).body as {
       title: string;
-      messages: { role: string; parts: { type: string; text?: string }[] }[];
+      messages: {
+        id: string;
+        role: string;
+        parts: { type: string; text?: string }[];
+      }[];
     };
 
   beforeAll(async () => {
@@ -284,6 +356,81 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
       .buffer(true)
       .parse(readText)
       .expect(200);
+  });
+
+  it('pauses for a question, then the answer continues the same reply', async () => {
+    agent.stream
+      .mockImplementationOnce(async () => questionReply())
+      .mockImplementationOnce(async () => replyStream(['Using React.']));
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+
+    // The agent asks: the turn ends with the question waiting for an answer.
+    await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u1', 'Build a todo app'))
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
+    const reply = await vi.waitFor(async () => {
+      const saved = await getChat(chat.id);
+      expect(saved.messages).toHaveLength(2);
+      return saved.messages[1] as { id: string; parts: { type: string }[] };
+    });
+    expect(reply.parts).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-askUserQuestions',
+        state: 'input-available',
+        toolCallId: 'q1',
+      }),
+    );
+
+    // The browser sends the reply back with the answer in the tool part,
+    // as useChat's addToolOutput does.
+    const answer = {
+      action: 'answered',
+      answers: { 'question-1': { optionIds: ['option-1'] } },
+    };
+    const answered = {
+      ...reply,
+      parts: reply.parts.map((part) =>
+        part.type === 'tool-askUserQuestions'
+          ? { ...part, state: 'output-available', output: answer }
+          : part,
+      ),
+    };
+    const continued = await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send({ message: answered })
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
+    expect(continued.body).toContain('Using React.');
+
+    // The agent gets the answer as a trailing tool result, which is what
+    // makes the harness continue its paused turn.
+    const { messages: sent } = agent.stream.mock.lastCall![0];
+    expect(sent?.at(-1)).toMatchObject({
+      role: 'tool',
+      content: [
+        expect.objectContaining({ type: 'tool-result', toolCallId: 'q1' }),
+      ],
+    });
+    expect(JSON.stringify(sent?.at(-1))).toContain('option-1');
+
+    // Still one reply: the answer and what followed are part of it.
+    await vi.waitFor(async () => {
+      const saved = await getChat(chat.id);
+      expect(saved.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+      expect(saved.messages[1].parts).toContainEqual(
+        expect.objectContaining({
+          type: 'tool-askUserQuestions',
+          state: 'output-available',
+        }),
+      );
+      expect(saved.messages[1].parts).toContainEqual(
+        expect.objectContaining({ type: 'text', text: 'Using React.' }),
+      );
+    });
   });
 
   it('rejects invalid messages and unknown chats', async () => {

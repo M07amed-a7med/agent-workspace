@@ -1,6 +1,10 @@
 import { useChat } from '@ai-sdk/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { DefaultChatTransport, type UIMessage } from 'ai';
+import {
+  DefaultChatTransport,
+  lastAssistantMessageIsCompleteWithToolCalls,
+  type UIMessage,
+} from 'ai';
 import { MessageCircleDashedIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
@@ -25,9 +29,10 @@ import {
 } from '@/components/ui/message-scroller';
 import { api, type ChatWithMessages } from '@/lib/api';
 import { chatKeys } from '@/lib/chats';
-import { getErrorMessage, getMessageText } from '@/lib/messages';
+import { getErrorMessage, getMessageText, isQuestion } from '@/lib/messages';
 import { AssistantMessage, Pending } from './assistant-message';
 import { Composer } from './composer';
+import type { QuestionsOutput } from './question-card';
 
 const EXAMPLE_PROMPTS = [
   'A todo app with dark mode',
@@ -62,12 +67,15 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
     [chat.id],
   );
 
-  const { messages, sendMessage, status, error } = useChat({
+  const { messages, sendMessage, addToolOutput, status, error } = useChat({
     id: chat.id,
     messages: chat.messages as UIMessage[],
     transport,
     // On open, pick up a reply still being written, e.g. after a reload.
     resume: true,
+    // Once the agent's questions have answers, send the reply back so the
+    // paused turn continues.
+    sendAutomaticallyWhen: lastAssistantMessageIsCompleteWithToolCalls,
     // Transient parts the API sends while it prepares the sandbox.
     onData: (part) => {
       if (part.type !== 'data-sandbox') return;
@@ -81,10 +89,24 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
 
   const busy = status === 'submitted' || status === 'streaming';
   const [stopRequested, setStopRequested] = useState(false);
+  // The agent asked something and its turn is paused until it is answered.
+  const lastMessage = messages.at(-1);
+  const waitingForAnswer =
+    !busy &&
+    lastMessage?.role === 'assistant' &&
+    lastMessage.parts.some(
+      (part) =>
+        isQuestion(part) && 'state' in part && part.state === 'input-available',
+    );
 
   const send = (text: string) => {
     setStopRequested(false);
     void sendMessage({ text });
+  };
+
+  const answer = (toolCallId: string, output: QuestionsOutput) => {
+    setStopRequested(false);
+    void addToolOutput({ tool: 'askUserQuestions', toolCallId, output });
   };
 
   // The API stops the agent; the stream then ends by itself with the reply
@@ -153,6 +175,7 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
                           <AssistantMessage
                             message={message}
                             streaming={busy && last}
+                            onAnswer={last && !busy ? answer : undefined}
                           />
                         )}
                         {/* Until the reply exists; then it shows its own. */}
@@ -183,6 +206,7 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
             onStop={stop}
             busy={busy}
             stopping={busy && stopRequested}
+            waitingForAnswer={waitingForAnswer}
           />
         </div>
       </div>

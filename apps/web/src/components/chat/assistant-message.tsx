@@ -16,24 +16,31 @@ import {
   TraceLine,
   TraceTitle,
 } from '@/components/ui/trace';
+import { isQuestion } from '@/lib/messages';
+import { QuestionCard, type QuestionsOutput } from './question-card';
 import { ToolStep, type ToolPart } from './tool-step';
 
 type Part = UIMessage['parts'][number];
 type Step = ReasoningUIPart | ToolPart;
 type Block =
   | { kind: 'text'; text: string; key: number }
-  | { kind: 'steps'; steps: Step[]; key: number };
+  | { kind: 'steps'; steps: Step[]; key: number }
+  | { kind: 'question'; part: ToolPart; key: number };
 
 /**
- * One reply from the agent, in the order it happened: text as markdown, and
- * each run of reasoning and tool calls as one collapsible trace.
+ * One reply from the agent, in the order it happened: text as markdown, each
+ * run of reasoning and tool calls as one collapsible trace, and questions
+ * for the user as a form.
  */
 export function AssistantMessage({
   message,
   streaming,
+  onAnswer,
 }: {
   message: UIMessage;
   streaming: boolean;
+  /** Set while the agent waits for answers to its questions. */
+  onAnswer?: (toolCallId: string, output: QuestionsOutput) => void;
 }) {
   const blocks = toBlocks(message.parts);
   // Set by the API when the turn was stopped (see TurnsService).
@@ -53,6 +60,15 @@ export function AssistantMessage({
             >
               {block.text}
             </Markdown>
+          ) : block.kind === 'question' ? (
+            <QuestionCard
+              key={block.key}
+              part={block.part}
+              onAnswer={
+                onAnswer &&
+                ((output) => onAnswer(block.part.toolCallId, output))
+              }
+            />
           ) : (
             <Trace key={block.key}>
               {block.steps.map((step, stepIndex) =>
@@ -91,6 +107,10 @@ function toBlocks(parts: Part[]): Block[] {
   parts.forEach((part, key) => {
     if (part.type === 'text') {
       if (part.text.trim()) blocks.push({ kind: 'text', text: part.text, key });
+      return;
+    }
+    if (isQuestion(part)) {
+      blocks.push({ kind: 'question', part: part as ToolPart, key });
       return;
     }
     const isStep =

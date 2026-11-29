@@ -9,22 +9,25 @@ import {
 
 /**
  * The message field. Enter sends; Shift+Enter adds a new line. While the
- * agent works, the send button becomes a stop button.
+ * agent works, the send button becomes a stop button. While it waits for
+ * answers to its questions, the field is off: the turn continues from there.
  */
 export function Composer({
   onSend,
   onStop,
   busy,
   stopping,
+  waitingForAnswer,
 }: {
   onSend: (text: string) => void;
   onStop: () => void;
   busy: boolean;
   stopping: boolean;
+  waitingForAnswer: boolean;
 }) {
   const [text, setText] = useState('');
   const formRef = useRef<HTMLFormElement>(null);
-  const canSend = text.trim().length > 0 && !busy;
+  const canSend = text.trim().length > 0 && !busy && !waitingForAnswer;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -39,7 +42,12 @@ export function Composer({
         <InputGroupTextarea
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder="Ask the agent to build something…"
+          placeholder={
+            waitingForAnswer
+              ? 'Answer the question above to continue'
+              : 'Ask the agent to build something…'
+          }
+          disabled={waitingForAnswer}
           aria-label="Message"
           className="min-h-14"
           onKeyDown={(event) => {
