@@ -7,3 +7,15 @@ saveExact: true
 
 # Refuse to install on an unsupported Node version (see "engines" and .nvmrc).
 engineStrict: true
+
+# pnpm 12 asks before a dependency runs install scripts or adds agent skills,
+# and a strict install fails until each request has an answer.
+# - ai: ships coding-agent skills; we don't install them into the repo.
+# - esbuild (used by tsx): its script only re-checks the binary that pnpm
+#   already installs from the platform package.
+permissions:
+  ai:
+    skills: false
+
+allowBuilds:
+  esbuild: false

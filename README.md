@@ -40,6 +40,17 @@ Stop the infrastructure with `pnpm infra:down`.
 
 ```bash
 pnpm lint
+pnpm typecheck
 pnpm build
 pnpm test
+```
+
+These need the local infrastructure running (`pnpm infra:up`):
+
+```bash
+# The OpenSandbox adapter against a real sandbox
+pnpm --filter api test:live
+
+# One real Claude Code turn inside a sandbox (needs ANTHROPIC_API_KEY in .env)
+pnpm --filter api smoke:claude
 ```
