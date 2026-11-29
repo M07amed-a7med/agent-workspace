@@ -1,0 +1,282 @@
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { InjectDrizzle } from '@nestjs/drizzle';
+import {
+  getHarnessErrorMessage,
+  type HarnessAgent,
+  type HarnessAgentSession,
+} from '@ai-sdk/harness/agent';
+import {
+  convertToModelMessages,
+  createUIMessageStream,
+  createUIMessageStreamResponse,
+  toUIMessageStream,
+  type UIMessage,
+} from 'ai';
+import { asc, eq } from 'drizzle-orm';
+import { AgentsService } from '../agents/agents.service.js';
+import type { HarnessId } from '../agents/catalog.js';
+import { getConfig } from '../config.js';
+import type { Database } from '../database/database.js';
+import { chats, messages, type Chat } from '../database/schema.js';
+import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
+import { SandboxService } from '../sandbox/sandbox.service.js';
+
+/**
+ * Runs one agent turn: the user's message goes to the chat's coding agent
+ * inside its sandbox, and the reply streams back to the browser as AI SDK UI
+ * message chunks over Server-Sent Events.
+ */
+@Injectable()
+export class TurnsService {
+  private readonly logger = new Logger(TurnsService.name);
+  /** Turns in progress, by chat id. A chat runs one turn at a time. */
+  private readonly running = new Map<string, AbortController>();
+
+  constructor(
+    @InjectDrizzle() private readonly db: Database,
+    private readonly sandboxes: SandboxService,
+    private readonly agents: AgentsService,
+  ) {}
+
+  async start(chatId: string, message: UIMessage): Promise<Response> {
+    const [chat] = await this.db
+      .select()
+      .from(chats)
+      .where(eq(chats.id, chatId));
+    if (!chat) throw new NotFoundException(`Chat ${chatId} not found.`);
+    if (this.running.has(chatId)) {
+      throw new ConflictException('The agent is still working on this chat.');
+    }
+    if (!getConfig().ANTHROPIC_API_KEY) {
+      throw new ServiceUnavailableException(
+        'ANTHROPIC_API_KEY is not set. Add it to .env and restart the API.',
+      );
+    }
+
+    const history = await this.loadMessages(chatId);
+    await this.saveMessage(chatId, message);
+    await this.touchChat(chat, message);
+
+    const abort = new AbortController();
+    this.running.set(chatId, abort);
+    const timing = new TurnTiming();
+
+    const stream = createUIMessageStream({
+      // Persistence mode: onEnd receives the complete assistant message.
+      originalMessages: upsert(history, message),
+      execute: async ({ writer }) => {
+        // Transient parts reach the browser but aren't saved in the message.
+        writer.write({
+          type: 'data-sandbox',
+          data: { status: 'starting' },
+          transient: true,
+        });
+        const { sandbox, created } = await this.sandboxes.acquire(chat);
+        timing.sandboxReady();
+        writer.write({
+          type: 'data-sandbox',
+          data: { status: 'ready' },
+          transient: true,
+        });
+
+        const agent = this.agents.get(chat.harness as HarnessId, chat.model);
+        // A new sandbox has none of the old session's files, so start fresh.
+        const resumeFrom = created ? undefined : chat.resumeState;
+        let session: HarnessAgentSession | undefined;
+        try {
+          session = await this.openSession(agent, chatId, sandbox, resumeFrom);
+          const agentSession = session;
+          const result = await agent.stream({
+            session: agentSession,
+            // The agent keeps its own history, so only the new message goes in.
+            messages: await convertToModelMessages([message]),
+            abortSignal: abort.signal,
+          });
+          writer.merge(
+            toUIMessageStream({
+              stream: result.stream,
+              onError: getHarnessErrorMessage,
+              messageMetadata: ({ part }) => {
+                if (
+                  part.type === 'text-delta' ||
+                  part.type === 'reasoning-delta'
+                ) {
+                  timing.firstToken();
+                }
+                if (part.type === 'start') {
+                  return { harness: chat.harness, model: chat.model };
+                }
+                if (part.type === 'finish') return { timing: timing.summary() };
+                return undefined;
+              },
+              onEnd: async ({ outcome }) => {
+                writer.setOutcome(outcome);
+                await this.park(chatId, agentSession);
+              },
+            }),
+          );
+        } catch (error) {
+          if (session) await this.park(chatId, session);
+          throw error;
+        }
+      },
+      onError: getHarnessErrorMessage,
+      onEnd: async ({ responseMessage, outcome }) => {
+        this.running.delete(chatId);
+        if (responseMessage.parts.length > 0) {
+          await this.saveMessage(chatId, responseMessage);
+        }
+        this.logger.log(
+          `Turn in chat ${chatId} ${outcome.status}: ${timing.describe()}`,
+        );
+      },
+    });
+
+    return createUIMessageStreamResponse({
+      stream,
+      // Comments every 15 s keep the connection open during long tool calls.
+      keepAliveMs: 15_000,
+      // A second copy of the stream, read here on the server, keeps the turn
+      // running even if the browser disconnects.
+      consumeSseStream: async ({ stream: copy }) => {
+        for await (const _chunk of copy) {
+          // Draining is enough for now.
+        }
+      },
+    });
+  }
+
+  /** Resumes the chat's agent session, or starts a new one if that fails. */
+  private async openSession(
+    agent: HarnessAgent,
+    chatId: string,
+    sandboxSession: OpenSandboxSession,
+    resumeFrom: unknown,
+  ): Promise<HarnessAgentSession> {
+    if (resumeFrom) {
+      try {
+        return await agent.createSession({
+          sessionId: chatId,
+          sandboxSession,
+          resumeFrom: resumeFrom as never,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Could not resume the agent session of chat ${chatId}, starting a new one: ${String(error)}`,
+        );
+      }
+    }
+    return agent.createSession({ sessionId: chatId, sandboxSession });
+  }
+
+  /**
+   * Parks the agent: its runtime stays in the sandbox, and the resume state
+   * saved here lets the next message continue the same conversation.
+   */
+  private async park(
+    chatId: string,
+    session: HarnessAgentSession,
+  ): Promise<void> {
+    try {
+      const resumeState = await session.detach();
+      await this.db
+        .update(chats)
+        .set({ resumeState })
+        .where(eq(chats.id, chatId));
+    } catch (error) {
+      this.logger.error(
+        `Could not save the agent session of chat ${chatId}`,
+        error,
+      );
+    }
+  }
+
+  private async loadMessages(chatId: string): Promise<UIMessage[]> {
+    const rows = await this.db
+      .select()
+      .from(messages)
+      .where(eq(messages.chatId, chatId))
+      .orderBy(asc(messages.seq));
+    return rows.map(({ id, role, parts, metadata }) => ({
+      id,
+      role,
+      parts: parts as UIMessage['parts'],
+      ...(metadata ? { metadata } : {}),
+    }));
+  }
+
+  /** Inserts a message, or updates it when the agent extends it. */
+  private async saveMessage(chatId: string, message: UIMessage): Promise<void> {
+    const values = {
+      parts: message.parts,
+      metadata: message.metadata ?? null,
+    };
+    await this.db
+      .insert(messages)
+      .values({ id: message.id, chatId, role: message.role, ...values })
+      .onConflictDoUpdate({
+        target: messages.id,
+        set: values,
+        // Never let a message id from one chat overwrite another chat's.
+        setWhere: eq(messages.chatId, chatId),
+      });
+  }
+
+  /** Moves the chat to the top, and names it after its first message. */
+  private async touchChat(chat: Chat, message: UIMessage): Promise<void> {
+    const text = message.parts.find((part) => part.type === 'text')?.text;
+    const title =
+      chat.title === 'New chat' && message.role === 'user' && text
+        ? text.trim().split('\n')[0].slice(0, 60)
+        : chat.title;
+    await this.db
+      .update(chats)
+      .set({ title: title || chat.title, updatedAt: new Date() })
+      .where(eq(chats.id, chat.id));
+  }
+}
+
+/** Upserts a message into a list by id, keeping its position. */
+function upsert(list: UIMessage[], message: UIMessage): UIMessage[] {
+  const index = list.findIndex((m) => m.id === message.id);
+  if (index === -1) return [...list, message];
+  return list.map((m, i) => (i === index ? message : m));
+}
+
+/** Timings for one turn, kept in the reply's metadata and the logs. */
+class TurnTiming {
+  private readonly started = performance.now();
+  private sandboxReadyMs?: number;
+  private firstTokenMs?: number;
+
+  sandboxReady() {
+    this.sandboxReadyMs ??= this.elapsed();
+  }
+
+  firstToken() {
+    this.firstTokenMs ??= this.elapsed();
+  }
+
+  summary() {
+    return {
+      sandboxReadyMs: this.sandboxReadyMs,
+      firstTokenMs: this.firstTokenMs,
+      totalMs: this.elapsed(),
+    };
+  }
+
+  describe() {
+    const { sandboxReadyMs, firstTokenMs, totalMs } = this.summary();
+    return `sandbox ${sandboxReadyMs ?? '-'} ms, first token ${firstTokenMs ?? '-'} ms, total ${totalMs} ms`;
+  }
+
+  private elapsed() {
+    return Math.round(performance.now() - this.started);
+  }
+}

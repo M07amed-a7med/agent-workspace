@@ -11,12 +11,29 @@ import {
 // Database tables. After changing them, run `pnpm --filter api db:generate`
 // to create a migration; the API applies pending migrations when it starts.
 
+export type SandboxStatus = 'none' | 'starting' | 'ready' | 'error';
+
 export const chats = pgTable('chats', {
   id: uuid('id').primaryKey().defaultRandom(),
   title: text('title').notNull(),
   /** The coding agent this chat uses, e.g. `claude-code`. */
   harness: text('harness').notNull(),
   model: text('model').notNull(),
+  /** The chat's OpenSandbox sandbox, once one has been created. */
+  sandboxId: text('sandbox_id'),
+  sandboxStatus: text('sandbox_status')
+    .$type<SandboxStatus>()
+    .notNull()
+    .default('none'),
+  /** Why the sandbox failed, when sandboxStatus is `error`. */
+  sandboxError: text('sandbox_error'),
+  /**
+   * The agent session's resume state (from `session.detach()`), so the next
+   * message continues the same conversation. It holds the key that reconnects
+   * to the agent's bridge, so it stays on the server and is never returned
+   * by the API.
+   */
+  resumeState: jsonb('resume_state'),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),
