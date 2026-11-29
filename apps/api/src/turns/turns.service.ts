@@ -147,14 +147,22 @@ export class TurnsService implements BeforeApplicationShutdown {
               onEnd: async ({ outcome }) => {
                 writer.setOutcome(outcome);
                 // Tokens and cost are known once the turn is over; they go
-                // into the reply's metadata, live and in the database.
+                // into the reply's metadata, live and in the database. A turn
+                // paused on a question has none yet: Claude Code reports them
+                // when the turn ends, after the answer.
                 if (outcome.status === 'completed') {
                   try {
-                    usage = measureUsage(chat.model, await result.totalUsage);
-                    writer.write({
-                      type: 'message-metadata',
-                      messageMetadata: { usage },
-                    });
+                    const measured = measureUsage(
+                      chat.model,
+                      await result.totalUsage,
+                    );
+                    if (measured.inputTokens + measured.outputTokens > 0) {
+                      usage = measured;
+                      writer.write({
+                        type: 'message-metadata',
+                        messageMetadata: { usage },
+                      });
+                    }
                   } catch (error) {
                     this.logger.warn(
                       `No usage for this turn: ${String(error)}`,
