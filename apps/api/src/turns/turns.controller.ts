@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import type { UIMessage } from 'ai';
 import { chatIdSchema } from '../chats/chats.schemas.js';
 import { sendMessageSchema, type SendMessage } from './turns.schemas.js';
@@ -19,5 +19,16 @@ export class TurnsController {
     @Body({ schema: sendMessageSchema }) body: SendMessage,
   ): Promise<Response> {
     return this.turns.start(chatId, body.message as UIMessage);
+  }
+
+  /**
+   * The reply being written now, replayed from its start and then followed
+   * live: what the chat page calls when it opens. 204 when no turn is running.
+   */
+  @Get(':id/stream')
+  resume(
+    @Param('id', { schema: chatIdSchema }) chatId: string,
+  ): Promise<Response> {
+    return this.turns.resume(chatId);
   }
 }

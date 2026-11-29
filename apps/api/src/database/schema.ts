@@ -34,6 +34,11 @@ export const chats = pgTable('chats', {
    * by the API.
    */
   resumeState: jsonb('resume_state'),
+  /**
+   * The reply stream of the turn in progress (see StreamsService), so a page
+   * that reloads mid-turn can pick it up again. Null when no turn is running.
+   */
+  activeStreamId: text('active_stream_id'),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
     .defaultNow(),

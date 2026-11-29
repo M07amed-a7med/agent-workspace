@@ -15,6 +15,13 @@
       "when": 1795960924832,
       "tag": "0001_chat_sandbox_state",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795963556843,
+      "tag": "0002_chat_active_stream",
+      "breakpoints": true
     }
   ]
 }

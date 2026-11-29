@@ -8,7 +8,8 @@ on:
 jobs:
   check:
     runs-on: ubuntu-latest
-    # The end-to-end tests need Postgres (see apps/api/test/test-database.ts).
+    # The end-to-end tests need Postgres (see apps/api/test/test-database.ts)
+    # and Redis (resumable reply streams).
     services:
       postgres:
         image: postgres:17.12-alpine
@@ -20,6 +21,15 @@ jobs:
           - 5432:5432
         options: >-
           --health-cmd "pg_isready -U agent -d agent_workspace_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+      redis:
+        image: redis:8.8.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30

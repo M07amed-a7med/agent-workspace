@@ -7,6 +7,8 @@ import { z } from 'zod';
 const configSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
   DATABASE_URL: z.url(),
+  /** Lets a page that reloads mid-turn pick up the reply stream again. */
+  REDIS_URL: z.url().default('redis://localhost:6379'),
   /** OpenSandbox lifecycle server, as host:port. */
   OPEN_SANDBOX_DOMAIN: z.string().min(1).default('localhost:8090'),
   OPEN_SANDBOX_API_KEY: z.string().min(1).optional(),

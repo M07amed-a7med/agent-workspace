@@ -2,6 +2,7 @@ import type { INestApplication } from '@nestjs/common';
 import { simulateReadableStream, streamText } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { eq } from 'drizzle-orm';
+import { setTimeout } from 'node:timers/promises';
 import request from 'supertest';
 import type { App } from 'supertest/types.js';
 import { AgentsService } from '../src/agents/agents.service.js';
@@ -12,42 +13,50 @@ import { createTestApp, getDatabase, resetDatabase } from './test-app.js';
 // The real API, database and AI SDK streaming, with Claude Code and the
 // sandbox replaced by fakes: a scripted model answers instead of the agent.
 
+/** A scripted reply that writes `deltas` as text, `delayMs` apart. */
+function replyStream(deltas: string[], delayMs = 0) {
+  return streamText({
+    model: new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunkDelayInMs: delayMs,
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            { type: 'text-start', id: 't1' },
+            ...deltas.map((delta) => ({
+              type: 'text-delta' as const,
+              id: 't1',
+              delta,
+            })),
+            { type: 'text-end', id: 't1' },
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              usage: {
+                inputTokens: {
+                  total: 10,
+                  noCache: 10,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: { total: 5, text: 5, reasoning: 0 },
+              },
+            },
+          ],
+        }),
+      }),
+    }),
+    prompt: 'ignored',
+  });
+}
+
 /** A HarnessAgent stand-in whose reply is always `reply`. */
 function fakeAgent(reply: string) {
   return {
     createSession: vi.fn(async () => ({
       detach: async () => ({ fake: 'resume-state' }),
     })),
-    stream: vi.fn(async () =>
-      streamText({
-        model: new MockLanguageModelV4({
-          doStream: async () => ({
-            stream: simulateReadableStream({
-              chunks: [
-                { type: 'stream-start', warnings: [] },
-                { type: 'text-start', id: 't1' },
-                { type: 'text-delta', id: 't1', delta: reply },
-                { type: 'text-end', id: 't1' },
-                {
-                  type: 'finish',
-                  finishReason: { unified: 'stop', raw: undefined },
-                  usage: {
-                    inputTokens: {
-                      total: 10,
-                      noCache: 10,
-                      cacheRead: 0,
-                      cacheWrite: 0,
-                    },
-                    outputTokens: { total: 5, text: 5, reasoning: 0 },
-                  },
-                },
-              ],
-            }),
-          }),
-        }),
-        prompt: 'ignored',
-      }),
-    ),
+    stream: vi.fn(async () => replyStream([reply])),
   };
 }
 
@@ -162,16 +171,56 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
     expect(body).not.toHaveProperty('resumeState');
   });
 
+  it('lets a page that reloads mid-turn pick up the reply (Redis)', async () => {
+    agent.stream.mockImplementationOnce(async () =>
+      replyStream(['Building', ' your', ' app.'], 100),
+    );
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+    // No turn yet: nothing to resume.
+    await api().get(`/api/chats/${chat.id}/stream`).expect(204);
+
+    const turn = api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u1', 'Build it'))
+      .buffer(true)
+      .parse(readText)
+      .then((res) => res);
+
+    // The "reloaded page", once the reply is underway: it gets the reply from
+    // its start, then follows it live to the end.
+    await setTimeout(300);
+    const resumed = await vi.waitFor(
+      () =>
+        api()
+          .get(`/api/chats/${chat.id}/stream`)
+          .buffer(true)
+          .parse(readText)
+          .expect(200)
+          .expect('content-type', /text\/event-stream/),
+      { timeout: 5000 },
+    );
+    expect(resumed.body).toContain('data-sandbox'); // sent before it asked
+    expect(resumed.body).toContain('"delta":"Building"');
+    expect(resumed.body).toContain('"delta":" app."');
+    expect(resumed.body).toContain('data: [DONE]');
+    expect((await turn).body).toContain('"delta":" app."');
+
+    // Once the turn is over, the reply comes from the database instead.
+    await api().get(`/api/chats/${chat.id}/stream`).expect(204);
+  });
+
   it('rejects invalid messages and unknown chats', async () => {
     const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+    const unknownChat = '/api/chats/00000000-0000-4000-8000-000000000000';
 
     await api()
       .post(`/api/chats/${chat.id}/messages`)
       .send({ message: { id: 'x', role: 'user', parts: [] } })
       .expect(400);
     await api()
-      .post('/api/chats/00000000-0000-4000-8000-000000000000/messages')
+      .post(`${unknownChat}/messages`)
       .send(userMessage('u1', 'Hello'))
       .expect(404);
+    await api().get(`${unknownChat}/stream`).expect(404);
   });
 });

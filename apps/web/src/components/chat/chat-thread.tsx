@@ -53,6 +53,10 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
         prepareSendMessagesRequest: ({ messages }) => ({
           body: { message: messages.at(-1) },
         }),
+        // Where `resume` asks for a reply that is still being written.
+        prepareReconnectToStreamRequest: () => ({
+          api: `/api/chats/${chat.id}/stream`,
+        }),
       }),
     [chat.id],
   );
@@ -61,6 +65,8 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
     id: chat.id,
     messages: chat.messages as UIMessage[],
     transport,
+    // On open, pick up a reply still being written, e.g. after a reload.
+    resume: true,
     // Transient parts the API sends while it prepares the sandbox.
     onData: (part) => {
       if (part.type !== 'data-sandbox') return;
@@ -111,49 +117,43 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
                   aria-busy={busy}
                   className="mx-auto max-w-3xl gap-6 px-6 py-6"
                 >
-                  {messages.map((message, index) =>
-                    message.role === 'user' ? (
+                  {/* Only messages go in here: the scroller tracks them to
+                      bring each new user message to the top. Status lines
+                      live inside the last message. */}
+                  {messages.map((message, index) => {
+                    const last = index === messages.length - 1;
+                    const isUser = message.role === 'user';
+                    return (
                       <MessageScrollerItem
                         key={message.id}
                         messageId={message.id}
-                        scrollAnchor
+                        scrollAnchor={isUser}
+                        className="flex flex-col gap-6"
                       >
-                        <Message align="end">
-                          <MessageContent>
-                            <Bubble align="end" variant="muted">
-                              <BubbleContent>
-                                {getMessageText(message)}
-                              </BubbleContent>
-                            </Bubble>
-                          </MessageContent>
-                        </Message>
+                        {isUser ? (
+                          <UserMessage message={message} />
+                        ) : (
+                          <AssistantMessage
+                            message={message}
+                            streaming={busy && last}
+                          />
+                        )}
+                        {/* Until the reply exists; then it shows its own. */}
+                        {last && isUser && status === 'submitted' && (
+                          <Pending>
+                            {sandboxStatus === 'starting'
+                              ? 'Preparing the sandbox…'
+                              : 'Starting the agent…'}
+                          </Pending>
+                        )}
+                        {last && error && (
+                          <p className="text-sm text-destructive">
+                            {getErrorMessage(error)}
+                          </p>
+                        )}
                       </MessageScrollerItem>
-                    ) : (
-                      <MessageScrollerItem
-                        key={message.id}
-                        messageId={message.id}
-                      >
-                        <AssistantMessage
-                          message={message}
-                          streaming={busy && index === messages.length - 1}
-                        />
-                      </MessageScrollerItem>
-                    ),
-                  )}
-                  {/* Before the reply exists. Once it does, it shows its own status. */}
-                  {status === 'submitted' &&
-                    messages.at(-1)?.role === 'user' && (
-                      <Pending>
-                        {sandboxStatus === 'starting'
-                          ? 'Preparing the sandbox…'
-                          : 'Starting the agent…'}
-                      </Pending>
-                    )}
-                  {error && (
-                    <p className="text-sm text-destructive">
-                      {getErrorMessage(error)}
-                    </p>
-                  )}
+                    );
+                  })}
                 </MessageScrollerContent>
               </MessageScrollerViewport>
               <MessageScrollerButton />
@@ -165,5 +165,17 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
         </div>
       </div>
     </MessageScrollerProvider>
+  );
+}
+
+function UserMessage({ message }: { message: UIMessage }) {
+  return (
+    <Message align="end">
+      <MessageContent>
+        <Bubble align="end" variant="muted">
+          <BubbleContent>{getMessageText(message)}</BubbleContent>
+        </Bubble>
+      </MessageContent>
+    </Message>
   );
 }

@@ -16,9 +16,11 @@ import {
   createUIMessageStream,
   createUIMessageStreamResponse,
   toUIMessageStream,
+  UI_MESSAGE_STREAM_HEADERS,
   type UIMessage,
 } from 'ai';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import { AgentsService } from '../agents/agents.service.js';
 import type { HarnessId } from '../agents/catalog.js';
 import { getConfig } from '../config.js';
@@ -26,6 +28,7 @@ import type { Database } from '../database/database.js';
 import { chats, messages, type Chat } from '../database/schema.js';
 import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
+import { StreamsService } from '../streams/streams.service.js';
 
 /**
  * Runs one agent turn: the user's message goes to the chat's coding agent
@@ -42,6 +45,7 @@ export class TurnsService {
     @InjectDrizzle() private readonly db: Database,
     private readonly sandboxes: SandboxService,
     private readonly agents: AgentsService,
+    private readonly streams: StreamsService,
   ) {}
 
   async start(chatId: string, message: UIMessage): Promise<Response> {
@@ -62,6 +66,9 @@ export class TurnsService {
     const history = await this.loadMessages(chatId);
     await this.saveMessage(chatId, message);
     await this.touchChat(chat, message);
+    // Remembered until the turn ends, so a reloaded page can resume it.
+    const streamId = randomUUID();
+    await this.setActiveStream(chatId, streamId);
 
     const abort = new AbortController();
     this.running.set(chatId, abort);
@@ -132,6 +139,8 @@ export class TurnsService {
         if (responseMessage.parts.length > 0) {
           await this.saveMessage(chatId, responseMessage);
         }
+        // The reply is saved: a page that loads now gets it from the database.
+        await this.clearActiveStream(chatId, streamId);
         this.logger.log(
           `Turn in chat ${chatId} ${outcome.status}: ${timing.describe()}`,
         );
@@ -142,14 +151,44 @@ export class TurnsService {
       stream,
       // Comments every 15 s keep the connection open during long tool calls.
       keepAliveMs: 15_000,
-      // A second copy of the stream, read here on the server, keeps the turn
-      // running even if the browser disconnects.
-      consumeSseStream: async ({ stream: copy }) => {
-        for await (const _chunk of copy) {
-          // Draining is enough for now.
-        }
-      },
+      // A second copy of the stream, read here on the server: it keeps the
+      // turn running if the browser goes away, and resume() replays it.
+      consumeSseStream: ({ stream: copy }) => this.streams.keep(streamId, copy),
     });
+  }
+
+  /**
+   * The reply the agent is writing now, from its start, for a page that
+   * reloaded mid-turn (useChat's `resume`). 204 when no turn is running.
+   */
+  async resume(chatId: string): Promise<Response> {
+    const [chat] = await this.db
+      .select({ activeStreamId: chats.activeStreamId })
+      .from(chats)
+      .where(eq(chats.id, chatId));
+    if (!chat) throw new NotFoundException(`Chat ${chatId} not found.`);
+    const stream = chat.activeStreamId
+      ? await this.streams.resume(chat.activeStreamId)
+      : null;
+    if (!stream) return new Response(null, { status: 204 });
+    return new Response(stream.pipeThrough(new TextEncoderStream()), {
+      headers: UI_MESSAGE_STREAM_HEADERS,
+    });
+  }
+
+  private async setActiveStream(chatId: string, streamId: string) {
+    await this.db
+      .update(chats)
+      .set({ activeStreamId: streamId })
+      .where(eq(chats.id, chatId));
+  }
+
+  private async clearActiveStream(chatId: string, streamId: string) {
+    await this.db
+      .update(chats)
+      .set({ activeStreamId: null })
+      // Only if no newer turn has replaced it.
+      .where(and(eq(chats.id, chatId), eq(chats.activeStreamId, streamId)));
   }
 
   /** Resumes the chat's agent session, or starts a new one if that fails. */
