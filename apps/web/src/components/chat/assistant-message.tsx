@@ -1,5 +1,9 @@
 import type { ReasoningUIPart, UIMessage } from 'ai';
-import { CircleCheckIcon, LoaderCircleIcon } from 'lucide-react';
+import {
+  CircleCheckIcon,
+  CircleStopIcon,
+  LoaderCircleIcon,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Markdown } from '@/components/markdown';
 import { Message, MessageContent } from '@/components/ui/message';
@@ -32,6 +36,10 @@ export function AssistantMessage({
   streaming: boolean;
 }) {
   const blocks = toBlocks(message.parts);
+  // Set by the API when the turn was stopped (see TurnsService).
+  const { stopped } = (message.metadata ?? {}) as {
+    stopped?: 'user' | 'shutdown';
+  };
   return (
     <Message>
       <MessageContent className="gap-3">
@@ -49,13 +57,29 @@ export function AssistantMessage({
             <Trace key={block.key}>
               {block.steps.map((step, stepIndex) =>
                 step.type === 'reasoning' ? (
-                  <ReasoningStep key={stepIndex} part={step} />
+                  <ReasoningStep
+                    key={stepIndex}
+                    part={step}
+                    streaming={streaming}
+                  />
                 ) : (
                   <ToolStep key={stepIndex} part={step} streaming={streaming} />
                 ),
               )}
             </Trace>
           ),
+        )}
+        {stopped && (
+          <TraceLine>
+            <TraceIcon>
+              <CircleStopIcon />
+            </TraceIcon>
+            <TraceTitle>
+              {stopped === 'shutdown'
+                ? 'Stopped: the server restarted'
+                : 'Stopped'}
+            </TraceTitle>
+          </TraceLine>
         )}
       </MessageContent>
     </Message>
@@ -91,8 +115,15 @@ export function Pending({ children }: { children: string }) {
 }
 
 /** The agent's thinking: open while it streams, collapsible afterwards. */
-function ReasoningStep({ part }: { part: ReasoningUIPart }) {
-  const running = part.state === 'streaming';
+function ReasoningStep({
+  part,
+  streaming,
+}: {
+  part: ReasoningUIPart;
+  streaming: boolean;
+}) {
+  // A stopped turn can leave a part marked as streaming.
+  const running = streaming && part.state === 'streaming';
   const [open, setOpen] = useState<boolean>();
   return (
     <TraceCollapsible open={open ?? running} onOpenChange={setOpen}>

@@ -20,8 +20,10 @@ export function ChatPage() {
     );
   }
 
-  if (chat.isError) {
-    const missing = chat.error instanceof ApiError && chat.error.status === 404;
+  // A failed refresh keeps what is on screen (say, while the API restarts);
+  // only a chat that never loaded, or no longer exists, shows the error.
+  const missing = chat.error instanceof ApiError && chat.error.status === 404;
+  if (!chat.data || missing) {
     return (
       <div className="m-auto flex flex-col items-center gap-2 text-center">
         <p>

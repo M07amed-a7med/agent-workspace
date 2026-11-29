@@ -1,4 +1,5 @@
 import {
+  type BeforeApplicationShutdown,
   ConflictException,
   Injectable,
   Logger,
@@ -21,6 +22,7 @@ import {
 } from 'ai';
 import { and, asc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 import { AgentsService } from '../agents/agents.service.js';
 import type { HarnessId } from '../agents/catalog.js';
 import { getConfig } from '../config.js';
@@ -36,10 +38,10 @@ import { StreamsService } from '../streams/streams.service.js';
  * message chunks over Server-Sent Events.
  */
 @Injectable()
-export class TurnsService {
+export class TurnsService implements BeforeApplicationShutdown {
   private readonly logger = new Logger(TurnsService.name);
   /** Turns in progress, by chat id. A chat runs one turn at a time. */
-  private readonly running = new Map<string, AbortController>();
+  private readonly running = new Map<string, RunningTurn>();
 
   constructor(
     @InjectDrizzle() private readonly db: Database,
@@ -71,7 +73,9 @@ export class TurnsService {
     await this.setActiveStream(chatId, streamId);
 
     const abort = new AbortController();
-    this.running.set(chatId, abort);
+    let markEnded!: () => void;
+    const ended = new Promise<void>((resolve) => (markEnded = resolve));
+    this.running.set(chatId, { abort, ended });
     const timing = new TurnTiming();
 
     const stream = createUIMessageStream({
@@ -120,6 +124,13 @@ export class TurnsService {
                   return { harness: chat.harness, model: chat.model };
                 }
                 if (part.type === 'finish') return { timing: timing.summary() };
+                // Stopped: the reply ends here, and says why.
+                if (part.type === 'abort') {
+                  return {
+                    stopped: abort.signal.reason as StopReason,
+                    timing: timing.summary(),
+                  };
+                }
                 return undefined;
               },
               onEnd: async ({ outcome }) => {
@@ -134,16 +145,21 @@ export class TurnsService {
         }
       },
       onError: getHarnessErrorMessage,
+      // Runs however the turn ends: completed, stopped (aborted) or failed.
       onEnd: async ({ responseMessage, outcome }) => {
-        this.running.delete(chatId);
-        if (responseMessage.parts.length > 0) {
-          await this.saveMessage(chatId, responseMessage);
+        try {
+          if (responseMessage.parts.length > 0) {
+            await this.saveMessage(chatId, responseMessage);
+          }
+          // The reply is saved: a page that loads now gets it from the database.
+          await this.clearActiveStream(chatId, streamId);
+          this.logger.log(
+            `Turn in chat ${chatId} ${outcome.status}: ${timing.describe()}`,
+          );
+        } finally {
+          this.running.delete(chatId);
+          markEnded();
         }
-        // The reply is saved: a page that loads now gets it from the database.
-        await this.clearActiveStream(chatId, streamId);
-        this.logger.log(
-          `Turn in chat ${chatId} ${outcome.status}: ${timing.describe()}`,
-        );
       },
     });
 
@@ -155,6 +171,29 @@ export class TurnsService {
       // turn running if the browser goes away, and resume() replays it.
       consumeSseStream: ({ stream: copy }) => this.streams.keep(streamId, copy),
     });
+  }
+
+  /**
+   * Stops the chat's turn, if one is running. The agent is interrupted in its
+   * sandbox, the reply ends with what it has so far, and that is saved.
+   */
+  stop(chatId: string): void {
+    this.running.get(chatId)?.abort.abort('user' satisfies StopReason);
+  }
+
+  /**
+   * On shutdown (Ctrl+C, SIGTERM, a watch-mode restart) and before the HTTP
+   * server closes, stop the running turns so their replies so far are saved
+   * and their streams end.
+   */
+  async beforeApplicationShutdown(): Promise<void> {
+    const turns = [...this.running.values()];
+    for (const turn of turns) turn.abort.abort('shutdown' satisfies StopReason);
+    await Promise.race([
+      Promise.all(turns.map((turn) => turn.ended)),
+      // At most 5 s; the timer alone doesn't keep the process alive.
+      setTimeout(5_000, undefined, { ref: false }),
+    ]);
   }
 
   /**
@@ -280,6 +319,12 @@ export class TurnsService {
       .where(eq(chats.id, chat.id));
   }
 }
+
+/** Why a turn was stopped, kept in the reply's metadata for the UI. */
+export type StopReason = 'user' | 'shutdown';
+
+/** A turn in progress. `ended` resolves once its reply is saved. */
+type RunningTurn = { abort: AbortController; ended: Promise<void> };
 
 /** Upserts a message into a list by id, keeping its position. */
 function upsert(list: UIMessage[], message: UIMessage): UIMessage[] {

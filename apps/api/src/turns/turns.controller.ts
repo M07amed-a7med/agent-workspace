@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post } from '@nestjs/common';
 import type { UIMessage } from 'ai';
 import { chatIdSchema } from '../chats/chats.schemas.js';
 import { sendMessageSchema, type SendMessage } from './turns.schemas.js';
@@ -19,6 +19,16 @@ export class TurnsController {
     @Body({ schema: sendMessageSchema }) body: SendMessage,
   ): Promise<Response> {
     return this.turns.start(chatId, body.message as UIMessage);
+  }
+
+  /**
+   * Stops the turn in progress; the reply so far is kept. Also 204 when no
+   * turn is running, so a double click is harmless.
+   */
+  @Post(':id/stop')
+  @HttpCode(204)
+  stop(@Param('id', { schema: chatIdSchema }) chatId: string): void {
+    this.turns.stop(chatId);
   }
 
   /**

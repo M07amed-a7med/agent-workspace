@@ -41,7 +41,8 @@ export function ChatSidebar() {
             <Skeleton className="h-10" />
             <Skeleton className="h-10" />
           </div>
-        ) : chats.isError ? (
+        ) : !chats.data ? (
+          // Only when the list never loaded: a failed refresh keeps it.
           <p className="px-2 text-sm text-destructive">
             Could not load chats. Is the API running?
           </p>

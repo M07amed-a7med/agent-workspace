@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { MessageCircleDashedIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import {
@@ -22,7 +23,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from '@/components/ui/message-scroller';
-import type { ChatWithMessages } from '@/lib/api';
+import { api, type ChatWithMessages } from '@/lib/api';
 import { chatKeys } from '@/lib/chats';
 import { getErrorMessage, getMessageText } from '@/lib/messages';
 import { AssistantMessage, Pending } from './assistant-message';
@@ -79,7 +80,23 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
   });
 
   const busy = status === 'submitted' || status === 'streaming';
-  const send = (text: string) => void sendMessage({ text });
+  const [stopRequested, setStopRequested] = useState(false);
+
+  const send = (text: string) => {
+    setStopRequested(false);
+    void sendMessage({ text });
+  };
+
+  // The API stops the agent; the stream then ends by itself with the reply
+  // so far. (useChat's own stop() would only close this browser's
+  // connection, and the turn would go on running on the server.)
+  const stop = () => {
+    setStopRequested(true);
+    api.stopTurn(chat.id).catch(() => {
+      setStopRequested(false);
+      toast.error('Could not stop the agent. Try again.');
+    });
+  };
 
   return (
     <MessageScrollerProvider autoScroll>
@@ -161,7 +178,12 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
           )}
         </div>
         <div className="mx-auto w-full max-w-3xl px-6 pb-4">
-          <Composer onSend={send} busy={busy} />
+          <Composer
+            onSend={send}
+            onStop={stop}
+            busy={busy}
+            stopping={busy && stopRequested}
+          />
         </div>
       </div>
     </MessageScrollerProvider>

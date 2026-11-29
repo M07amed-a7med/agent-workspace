@@ -50,13 +50,42 @@ function replyStream(deltas: string[], delayMs = 0) {
   });
 }
 
+/**
+ * A reply that writes `text`, calls `wrote`, then never ends on its own: only
+ * stopping the turn (its abort signal) ends it.
+ */
+function endlessReply(
+  text: string,
+  wrote: () => void,
+  abortSignal?: AbortSignal,
+) {
+  return streamText({
+    model: new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: 'stream-start', warnings: [] });
+            controller.enqueue({ type: 'text-start', id: 't1' });
+            controller.enqueue({ type: 'text-delta', id: 't1', delta: text });
+            wrote();
+          },
+        }),
+      }),
+    }),
+    prompt: 'ignored',
+    abortSignal,
+  });
+}
+
 /** A HarnessAgent stand-in whose reply is always `reply`. */
 function fakeAgent(reply: string) {
   return {
     createSession: vi.fn(async () => ({
       detach: async () => ({ fake: 'resume-state' }),
     })),
-    stream: vi.fn(async () => replyStream([reply])),
+    stream: vi.fn(async (_options: { abortSignal?: AbortSignal }) =>
+      replyStream([reply]),
+    ),
   };
 }
 
@@ -78,14 +107,24 @@ const readText = (
   res.on('end', () => done(null, body));
 };
 
+const userMessage = (id: string, text: string) => ({
+  message: { id, role: 'user', parts: [{ type: 'text', text }] },
+});
+
+/** The real app, with the agent and the sandboxes replaced by fakes. */
+const createAppWith = (agent: ReturnType<typeof fakeAgent>) =>
+  createTestApp((builder) =>
+    builder
+      .overrideProvider(AgentsService)
+      .useValue({ get: () => agent })
+      .overrideProvider(SandboxService)
+      .useValue(fakeSandboxes),
+  );
+
 describe('POST /api/chats/:id/messages (e2e)', () => {
   let app: INestApplication<App>;
   const agent = fakeAgent('Here is your todo app.');
   const api = () => request(app.getHttpServer());
-
-  const userMessage = (id: string, text: string) => ({
-    message: { id, role: 'user', parts: [{ type: 'text', text }] },
-  });
 
   const getChat = async (id: string) =>
     (await api().get(`/api/chats/${id}`).expect(200)).body as {
@@ -94,13 +133,7 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
     };
 
   beforeAll(async () => {
-    app = await createTestApp((builder) =>
-      builder
-        .overrideProvider(AgentsService)
-        .useValue({ get: () => agent })
-        .overrideProvider(SandboxService)
-        .useValue(fakeSandboxes),
-    );
+    app = await createAppWith(agent);
   });
 
   beforeEach(async () => {
@@ -209,6 +242,50 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
     await api().get(`/api/chats/${chat.id}/stream`).expect(204);
   });
 
+  it('stops a turn and keeps the reply so far', async () => {
+    let wrote!: () => void;
+    const started = new Promise<void>((resolve) => (wrote = resolve));
+    agent.stream.mockImplementationOnce(async ({ abortSignal }) =>
+      endlessReply('Step one.', wrote, abortSignal),
+    );
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+    // Nothing is running yet: stopping does nothing.
+    await api().post(`/api/chats/${chat.id}/stop`).expect(204);
+
+    const turn = api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u1', 'Build it'))
+      .buffer(true)
+      .parse(readText)
+      .then((res) => res);
+    await started;
+    await api().post(`/api/chats/${chat.id}/stop`).expect(204);
+
+    // The stream ends cleanly, saying it was stopped.
+    const { body } = await turn;
+    expect(body).toContain('"delta":"Step one."');
+    expect(body).toContain('"type":"abort"');
+    expect(body).toContain('"stopped":"user"');
+    expect(body).not.toContain('"type":"error"');
+    // The partial reply is saved, and the chat takes the next message.
+    await vi.waitFor(async () => {
+      const saved = await getChat(chat.id);
+      expect(saved.messages[1]).toMatchObject({
+        role: 'assistant',
+        metadata: { stopped: 'user' },
+        parts: expect.arrayContaining([
+          expect.objectContaining({ type: 'text', text: 'Step one.' }),
+        ]),
+      });
+    });
+    await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u2', 'Go on'))
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
+  });
+
   it('rejects invalid messages and unknown chats', async () => {
     const { body: chat } = await api().post('/api/chats').send({}).expect(201);
     const unknownChat = '/api/chats/00000000-0000-4000-8000-000000000000';
@@ -222,5 +299,47 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
       .send(userMessage('u1', 'Hello'))
       .expect(404);
     await api().get(`${unknownChat}/stream`).expect(404);
+  });
+});
+
+describe('API restart during a turn (e2e)', () => {
+  it('stops the turn and keeps its reply so far', async () => {
+    const agent = fakeAgent('unused');
+    let wrote!: () => void;
+    const started = new Promise<void>((resolve) => (wrote = resolve));
+    agent.stream.mockImplementationOnce(async ({ abortSignal }) =>
+      endlessReply('Half done.', wrote, abortSignal),
+    );
+    const first = await createAppWith(agent);
+    await resetDatabase(first);
+    const { body: chat } = await request(first.getHttpServer())
+      .post('/api/chats')
+      .send({})
+      .expect(201);
+    const turn = request(first.getHttpServer())
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u1', 'Build it'))
+      .buffer(true)
+      .parse(readText)
+      .then((res) => res);
+    await started;
+
+    // What Ctrl+C or SIGTERM runs (main.ts enables the shutdown hooks).
+    await first.close();
+    expect((await turn).body).toContain('"stopped":"shutdown"');
+
+    // The next API process has the reply so far.
+    const second = await createAppWith(fakeAgent('unused'));
+    const { body } = await request(second.getHttpServer())
+      .get(`/api/chats/${chat.id}`)
+      .expect(200);
+    expect(body.messages[1]).toMatchObject({
+      role: 'assistant',
+      metadata: { stopped: 'shutdown' },
+      parts: expect.arrayContaining([
+        expect.objectContaining({ type: 'text', text: 'Half done.' }),
+      ]),
+    });
+    await second.close();
   });
 });

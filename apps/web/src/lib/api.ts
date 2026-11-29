@@ -59,4 +59,7 @@ export const api = {
     }),
   deleteChat: (id: string) =>
     request<void>(`/chats/${id}`, { method: 'DELETE' }),
+  /** Stops the agent's turn; the reply so far is kept. */
+  stopTurn: (id: string) =>
+    request<void>(`/chats/${id}/stop`, { method: 'POST' }),
 };

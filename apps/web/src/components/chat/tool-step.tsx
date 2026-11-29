@@ -41,13 +41,14 @@ export function ToolStep({
   const done = part.state === 'output-available';
 
   if (!done && !failed) {
-    // Still running, or the turn ended before the tool finished.
+    // Still running, or the turn was stopped before the tool finished.
     return (
-      <TraceLine status={streaming ? 'running' : 'error'}>
+      <TraceLine status={streaming ? 'running' : 'pending'}>
         <TraceIcon>
           <Icon />
         </TraceIcon>
-        <TraceTitle>{streaming ? title : `${title} (not finished)`}</TraceTitle>
+        <TraceTitle>{title}</TraceTitle>
+        {!streaming && <TraceDescription>stopped</TraceDescription>}
       </TraceLine>
     );
   }
