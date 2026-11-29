@@ -1,15 +1,16 @@
 import { Link, useParams } from 'react-router';
+import { ChatThread } from '@/components/chat/chat-thread';
 import { WorkspacePanel } from '@/components/workspace-panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiError } from '@/lib/api';
-import { useChat } from '@/lib/chats';
+import { useChatDetails } from '@/lib/chats';
 
 /** One chat: the conversation on the left, its workspace on the right. */
 export function ChatPage() {
   const { chatId = '' } = useParams();
-  const chat = useChat(chatId);
+  const chat = useChatDetails(chatId);
 
   if (chat.isPending) {
     return (
@@ -42,9 +43,8 @@ export function ChatPage() {
           <h1 className="truncate font-medium">{chat.data.title}</h1>
           <Badge variant="secondary">{chat.data.model}</Badge>
         </header>
-        <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
-          Messages will appear here.
-        </div>
+        {/* Keyed so each chat gets its own useChat state. */}
+        <ChatThread key={chat.data.id} chat={chat.data} />
       </section>
       <WorkspacePanel />
     </div>

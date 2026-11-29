@@ -13,10 +13,15 @@ export function useChats() {
   return useQuery({ queryKey: chatKeys.all, queryFn: api.listChats });
 }
 
-export function useChat(id: string) {
+/**
+ * One chat with its messages. Not kept after you leave the chat: the thread
+ * copies the messages once when it opens, so it must open with fresh ones.
+ */
+export function useChatDetails(id: string) {
   return useQuery({
     queryKey: chatKeys.detail(id),
     queryFn: () => api.getChat(id),
+    gcTime: 0,
   });
 }
 
