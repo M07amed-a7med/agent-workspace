@@ -134,12 +134,12 @@ pnpm build
 pnpm test          # unit tests, then end-to-end tests against Postgres and Redis
 ```
 
-The end-to-end tests run the real API, database and streams with a scripted agent in place of Claude Code. GitHub Actions runs all of this on every push, and builds the sandbox image on a clean machine.
+The end-to-end tests run the real API, database and streams with a scripted agent in place of Claude Code. GitHub Actions runs all of this on every push. On a clean Linux machine, it also builds the sandbox image and runs the live sandbox tests below.
 
 With the infrastructure running (`pnpm infra:up && pnpm sandbox:image`), two more checks run in real sandboxes:
 
 ```bash
-pnpm --filter api test:live      # the sandbox adapter and the sandbox image
+pnpm --filter api test:live      # the sandbox adapter and image; ports stay off the network
 pnpm --filter api smoke:claude   # one real Claude Code turn (needs the API key)
 ```
 

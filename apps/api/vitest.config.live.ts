@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config';
 
-// Tests that talk to the real local infrastructure (pnpm infra:up).
-// Not part of `pnpm test` or CI.
+// Tests in real sandboxes: needs `pnpm infra:up` and `pnpm sandbox:image`.
+// Not part of `pnpm test`; CI runs them on Linux (.github/workflows/ci.yml).
 export default defineConfig({
   resolve: { tsconfigPaths: true },
   test: {

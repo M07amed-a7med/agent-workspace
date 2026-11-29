@@ -6,6 +6,11 @@ import { z } from 'zod';
  */
 const configSchema = z.object({
   PORT: z.coerce.number().int().positive().default(4000),
+  /**
+   * Address the API listens on. It has no sign-in, so by default only this
+   * machine can reach it. In a container, set 0.0.0.0.
+   */
+  HOST: z.string().min(1).default('127.0.0.1'),
   DATABASE_URL: z.url(),
   /** Lets a page that reloads mid-turn pick up the reply stream again. */
   REDIS_URL: z.url().default('redis://localhost:6379'),

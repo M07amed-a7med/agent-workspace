@@ -11,7 +11,7 @@
  */
 import { randomUUID } from 'node:crypto';
 
-const API = process.env.API_URL ?? 'http://localhost:4000/api';
+const API = process.env.API_URL ?? 'http://127.0.0.1:4000/api';
 const RUNS = Number(process.argv[2] ?? 2);
 
 const AGENTS = [

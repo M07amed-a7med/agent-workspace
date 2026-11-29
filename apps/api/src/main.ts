@@ -10,6 +10,7 @@ async function bootstrap() {
   );
   // Close the database pool cleanly when the process is asked to stop.
   app.enableShutdownHooks();
-  await app.listen(getConfig().PORT);
+  const { PORT, HOST } = getConfig();
+  await app.listen(PORT, HOST);
 }
 await bootstrap();

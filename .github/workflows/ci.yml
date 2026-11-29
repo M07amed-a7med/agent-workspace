@@ -49,12 +49,19 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
-  # Builds the sandbox image on a clean machine, in parallel with `check`.
-  sandbox-image:
+  # On a clean Linux machine, in parallel with `check`: builds the sandbox
+  # image, starts the infrastructure as `pnpm dev` does, and runs the live
+  # tests in real sandboxes (the adapter, the image, ports off the network).
+  sandboxes:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
-      - run: node infra/sandbox-image/build.mjs
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm infra:up
+      - run: pnpm sandbox:image
+      - run: pnpm --filter api test:live

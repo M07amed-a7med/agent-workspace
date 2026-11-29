@@ -11,6 +11,7 @@ The same pieces as locally, on managed services. GCP works the same way: the nam
 ## Compute
 
 - **API** on ECS Fargate or EKS [Cloud Run, GKE].
+  - Set `HOST=0.0.0.0`. Locally the API listens on 127.0.0.1 only.
   - Turns are long SSE responses, so set the load balancer's idle timeout above the API's 15 s keep-alive comments.
   - Drain connections on deploy. The API's shutdown hook stops running turns and saves their partial replies, for up to 5 s.
 - **Pi runs in the API process**, so turns use API CPU and memory. Scale on CPU and on the number of running turns.

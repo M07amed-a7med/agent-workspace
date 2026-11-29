@@ -32,11 +32,12 @@
 - **Switching agents:** after the first message only the model can change, not the agent.
 - **File tree:** it reloads after each turn, not after each edit.
 - **Attachments are stored as base64 in Postgres.** Fine here, but they belong in object storage.
-- **No sign-in or multiple users.** The OpenSandbox server has no API key; all ports are bound to localhost.
+- **No sign-in or multiple users.** The OpenSandbox server has no API key. The API, the infrastructure and the sandboxes' ports listen on 127.0.0.1 only, so other machines can't reach them.
+- **Sandboxes can reach each other and this machine.** They share Docker's default bridge network, and with Docker Desktop `host.docker.internal` leads to services on the host's 127.0.0.1, the API included.
 
 ## With another week
 
-1. Keep the key out of Claude Code's sandbox (credential vault), and deny outbound traffic by default.
+1. Keep the key out of Claude Code's sandbox (credential vault), and deny outbound traffic by default, to other sandboxes and the host too.
 2. A warm pool of sandboxes, and warming one up when the user starts typing, to reach a sandbox in under 1 s and a first token in under 2 s.
 3. Stop idle sandboxes, keep files and sessions in object storage (MinIO), and time out unanswered questions.
 4. Move the running-turn registry to Redis, so stop and the 409 work across instances (see [docs/CLOUD.md](docs/CLOUD.md)).

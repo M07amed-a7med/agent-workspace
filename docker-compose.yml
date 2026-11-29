@@ -1,5 +1,7 @@
 # Local infrastructure for Agent Workspace. `pnpm dev` starts it for you.
 # Every port is bound to 127.0.0.1, so nothing is reachable from other machines.
+# So are the sandboxes' ports (publish_host in infra/opensandbox/config.toml)
+# and the API's (HOST in .env.example).
 name: agent-workspace
 
 services:
@@ -45,9 +47,6 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./infra/opensandbox/config.toml:/etc/opensandbox/config.toml:ro
-    extra_hosts:
-      # Lets the server reach sandbox ports that Docker publishes on the host.
-      - 'host.docker.internal:host-gateway'
     healthcheck:
       test:
         [

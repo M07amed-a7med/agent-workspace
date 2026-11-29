@@ -2,10 +2,12 @@
 # Reference: https://github.com/opensandbox-group/OpenSandbox/blob/main/server/configuration.md
 
 [server]
+# Inside its container. Compose publishes this port on 127.0.0.1 only.
 host = "0.0.0.0"
 port = 8090
 # Host part of the sandbox URLs the server returns. Our API and the browser
-# run on this machine, so loopback reaches the ports Docker publishes.
+# run on this machine and connect to the sandboxes directly; the server
+# itself never connects to them.
 eip = "127.0.0.1"
 
 [log]
@@ -17,18 +19,13 @@ type = "docker"
 execd_image = "opensandbox/execd:release-1.2.1"
 
 [docker]
-# Each sandbox gets its own isolated bridge network. Docker publishes one
-# host port per sandbox, and every port inside it is reachable through
-# that single port as /proxy/<port>.
+# Sandboxes join Docker's default bridge network. Docker publishes two host
+# ports per sandbox: execd's, which reaches any port inside as /proxy/<port>,
+# and 8080, the preview.
 network_mode = "bridge"
-# The server runs in a container, so it reaches those published ports
-# through the host gateway.
-host_ip = "host.docker.internal"
-
-[proxy]
-# The server sits on the Compose network and cannot route to sandbox bridge
-# IPs directly, so it uses the host-published ports instead.
-resolve_internal = false
+# Publish those ports on loopback only. The default, 0.0.0.0, publishes them
+# on every network interface, and execd runs commands without a token.
+publish_host = "127.0.0.1"
 
 [ingress]
 # The only mode the Docker runtime supports.

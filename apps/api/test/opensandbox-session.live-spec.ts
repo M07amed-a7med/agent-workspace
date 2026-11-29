@@ -1,3 +1,4 @@
+import { networkInterfaces } from 'node:os';
 import { ConnectionConfig } from '@alibaba-group/opensandbox';
 import {
   createOpenSandboxSession,
@@ -25,6 +26,15 @@ async function readUntil(stream: ReadableStream<Uint8Array>, marker: string) {
   }
   reader.releaseLock();
   return text;
+}
+
+/** This machine's addresses on its networks, such as its Wi-Fi address. */
+function networkAddresses(): string[] {
+  return Object.values(networkInterfaces()).flatMap((infos = []) =>
+    infos
+      .filter((info) => info.family === 'IPv4' && !info.internal)
+      .map((info) => info.address),
+  );
 }
 
 describe('OpenSandbox session (live)', () => {
@@ -85,7 +95,7 @@ describe('OpenSandbox session (live)', () => {
     });
   });
 
-  it('reaches spawned servers on direct and proxied ports', async () => {
+  it('reaches spawned servers on direct and proxied ports, from this machine only', async () => {
     const serve = (port: number) =>
       session.spawn({
         command:
@@ -101,6 +111,16 @@ describe('OpenSandbox session (live)', () => {
       const { url, headers } = await session.getPortEndpoint({ port });
       const response = await fetch(url, { headers });
       expect(await response.text()).toBe(`port ${port}`);
+
+      // Docker publishes sandbox ports on 127.0.0.1 only (publish_host), so
+      // the same port on this machine's network addresses doesn't answer.
+      for (const address of networkAddresses()) {
+        const fromNetwork = new URL(url);
+        fromNetwork.hostname = address;
+        await expect(
+          fetch(fromNetwork, { headers, signal: AbortSignal.timeout(2_000) }),
+        ).rejects.toThrow();
+      }
     }
 
     await direct.kill();
