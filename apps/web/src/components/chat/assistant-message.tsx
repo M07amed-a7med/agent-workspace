@@ -98,7 +98,12 @@ export function AssistantMessage({
           </TraceLine>
         )}
         {failed && <p className="text-sm text-destructive">{failed}</p>}
-        {!streaming && <ReplyStats metadata={metadata} />}
+        {!streaming && (
+          <ReplyStats
+            metadata={metadata}
+            askedQuestions={message.parts.some(isQuestion)}
+          />
+        )}
       </MessageContent>
     </Message>
   );
