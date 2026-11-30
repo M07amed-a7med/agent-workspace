@@ -6,7 +6,7 @@ Chat with a real coding agent, Claude Code or Pi, that builds a web app inside i
 
 React (Vite) with shadcn/ui and AI Elements, a NestJS API, the AI SDK harness, OpenSandbox on Docker, Postgres and Redis.
 
-## Set up (about 10 minutes)
+## Set up (under 10 minutes)
 
 You need Docker (running) and an Anthropic API key.
 
@@ -22,7 +22,7 @@ docker compose up --build --wait
 
 Then open http://localhost:5173.
 
-That one command builds and starts everything in containers, from [docker-compose.yml](docker-compose.yml): Postgres, Redis, the OpenSandbox server, the sandbox image, the API, and the web app behind nginx. It returns once they're all healthy. The first run takes a few minutes, mostly for the sandbox image; later runs start in seconds. `docker compose down` stops it.
+That one command builds and starts everything in containers, from [docker-compose.yml](docker-compose.yml): Postgres, Redis, the OpenSandbox server, the sandbox image, the API, and the web app behind nginx. It returns once they're all healthy. The first run builds the images, mostly the sandbox image: on a clean GitHub Actions machine it took 1 m 22 s. Later runs start in seconds. `docker compose down` stops it.
 
 ### For development, with hot reload
 
@@ -44,31 +44,31 @@ pnpm dev
 
 **Must-haves: all of them.**
 
-| Must-have                                      | How                                                                            |
-| ---------------------------------------------- | ------------------------------------------------------------------------------ |
-| Create, open, rename and delete chats          | Sidebar; deleting a chat also deletes its sandbox                              |
-| Nothing lost on reload or API restart          | Chats and messages in Postgres; a restart mid-turn saves the reply so far      |
-| Agent and model per chat                       | Picker in the chat header (Claude Code or Pi; Sonnet, Opus or Haiku 5.5)       |
-| Text, reasoning and tool calls stream          | AI Elements: message, trace, code block; collapsible tool rows                 |
-| Stop keeps the partial answer                  | The API aborts the turn; the reply ends with "Stopped"                         |
-| A refresh mid-answer resumes                   | `resumable-stream` with Redis; `useChat({ resume: true })`                     |
-| Agent questions inline                         | The harness's `askUserQuestions` as a form; answering continues the turn       |
-| One sandbox per chat, on the harness interface | [`opensandbox-session.ts`](apps/api/src/sandbox/opensandbox-session.ts)        |
-| Follow-ups continue the same session           | The agent session's resume state is saved on the chat                          |
-| Sandbox status                                 | None, starting, ready or error, in the workspace panel                         |
-| File tree and read-only viewer                 | Files tab; paths can't leave the project folder                                |
-| Live preview                                   | Preview tab: the sandbox's Vite dev server, with hot reload                    |
-| Attach an image or file                        | Paperclip, paste or drop; saved in the sandbox, images also shown to the agent |
+| Must-have                                      | How                                                                                                               |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Create, open, rename and delete chats          | Sidebar; deleting a chat also deletes its sandbox                                                                 |
+| Nothing lost on reload or API restart          | Chats and messages in Postgres; a restart mid-turn saves the reply so far                                         |
+| Agent and model per chat                       | Picker in the chat header (Claude Code or Pi; Sonnet, Opus or Haiku 5.5)                                          |
+| Text, reasoning and tool calls stream          | AI Elements: message, trace, code block; collapsible tool rows                                                    |
+| Stop keeps the partial answer                  | The API aborts the turn; the reply ends with "Stopped"                                                            |
+| A refresh mid-answer resumes                   | `resumable-stream` with Redis; `useChat({ resume: true })`                                                        |
+| Agent questions inline                         | The harness's `askUserQuestions` as a form; answering continues the turn. Claude Code only: Pi asks in plain text |
+| One sandbox per chat, on the harness interface | [`opensandbox-session.ts`](apps/api/src/sandbox/opensandbox-session.ts)                                           |
+| Follow-ups continue the same session           | The agent session's resume state is saved on the chat                                                             |
+| Sandbox status                                 | None, starting, ready or error, in the workspace panel (on narrow screens, on the button that opens it)           |
+| File tree and read-only viewer                 | Files tab; paths can't leave the project folder                                                                   |
+| Live preview                                   | Preview tab: the sandbox's Vite dev server, with hot reload                                                       |
+| Attach an image or file                        | Paperclip, paste or drop; saved in the sandbox, images also shown to the agent                                    |
 
 **Stretch goals**
 
-| Stretch goal                 | State                                                                                                              |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| Tokens and cost              | Per reply: tokens and cost from a price table, breakdown on hover; the chat's running total in its header          |
-| "Worked for…"                | Time per reply, including stopped replies. A reply continued after a question shows only the time after the answer |
-| Cloud-ready                  | [docs/CLOUD.md](docs/CLOUD.md)                                                                                     |
-| Fast first reply             | Partly: a prebuilt sandbox image with the agent's setup baked in. No warm pool                                     |
-| Keys never enter the sandbox | Partly: Pi runs outside the sandbox; Claude Code still gets the key                                                |
+| Stretch goal                 | State                                                                                                                                               |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tokens and cost              | Per reply, behind one icon, priced from a per-model table; hover for input, cache reads and writes, output and cost. The chat's total in its header |
+| "Worked for…"                | Per reply, stopped and failed ones included. A reply paused on a question counts the work before and after it, not the wait                         |
+| Cloud-ready                  | [docs/CLOUD.md](docs/CLOUD.md)                                                                                                                      |
+| Fast first reply             | Partly: a prebuilt sandbox image with the agent's setup baked in. No warm pool                                                                      |
+| Keys never enter the sandbox | Partly: Pi runs outside the sandbox; Claude Code still gets the key                                                                                 |
 
 **Edge cases tried by hand, with real agents**
 
@@ -76,6 +76,8 @@ pnpm dev
 - Reloading mid-answer, and while a question waits for its answer.
 - Sending the API a SIGTERM mid-turn: the reply so far is saved, and the agent remembers what it was doing.
 - Killing a chat's sandbox container: the next message starts a new sandbox, with a fresh agent session.
+- A turn that fails (the OpenSandbox server stopped): the reply says why and how long it ran, also after a reload.
+- Answering a question a while after it was asked: the reply's time adds the work before the question and after the answer, without the wait.
 
 What's missing and why: [DECISIONS.md](DECISIONS.md).
 
