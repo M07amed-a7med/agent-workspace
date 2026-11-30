@@ -32,6 +32,7 @@ import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
 import { StreamsService } from '../streams/streams.service.js';
 import { withAttachments } from './attachments.js';
+import { readTiming, TurnTiming, type ReplyTiming } from './timing.js';
 import { measureUsage, type TurnUsage } from './usage.js';
 
 /**
@@ -78,37 +79,66 @@ export class TurnsService implements BeforeApplicationShutdown {
     let markEnded!: () => void;
     const ended = new Promise<void>((resolve) => (markEnded = resolve));
     this.running.set(chatId, { abort, ended });
-    const timing = new TurnTiming();
+    const timing = new TurnTiming(
+      // A reply continued after the user answered its question adds to the
+      // time it took before.
+      message.role === 'assistant'
+        ? readTiming(history.find((m) => m.id === message.id)?.metadata)
+        : undefined,
+    );
     let usage: TurnUsage | undefined;
+    /** Why the turn failed, for the user, and how long it ran until then. */
+    let failure: { failed: string; timing: ReplyTiming } | undefined;
+    const fail = (error: unknown) => {
+      if (!failure) {
+        // The user sees a short reason; the log keeps the error itself.
+        this.logger.warn(
+          `Turn in chat ${chatId} failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        failure = {
+          failed: getHarnessErrorMessage(error),
+          timing: timing.summary(),
+        };
+      }
+      return failure;
+    };
 
     const stream = createUIMessageStream({
       // Persistence mode: onEnd receives the complete assistant message.
       originalMessages: upsert(history, message),
       execute: async ({ writer }) => {
-        // The sandbox's status goes to the browser as it changes ("starting"
-        // only when a new one is created). Transient parts aren't saved in
-        // the message.
-        const { sandbox, created } = await this.sandboxes.acquire(
-          chat,
-          (status) =>
-            writer.write({
-              type: 'data-sandbox',
-              data: { status },
-              transient: true,
-            }),
-        );
-        timing.sandboxReady();
-        // Attached files go into the sandbox; the agent gets text and images.
-        const prompt =
-          message.role === 'user'
-            ? await withAttachments(sandbox, message)
-            : message;
-
-        const agent = this.agents.get(chat.harness as HarnessId, chat.model);
-        // A new sandbox has none of the old session's files, so start fresh.
-        const resumeFrom = created ? undefined : chat.resumeState;
+        // A failure goes into the reply, with how long it ran, ahead of the
+        // error itself: useChat stops reading the stream at the error.
+        const reportFailure = (error: unknown) =>
+          writer.write({
+            type: 'message-metadata',
+            messageMetadata: fail(error),
+          });
         let session: HarnessAgentSession | undefined;
         try {
+          // The sandbox's status goes to the browser as it changes
+          // ("starting" only when a new one is created). Transient parts
+          // aren't saved in the message.
+          const { sandbox, created } = await this.sandboxes.acquire(
+            chat,
+            (status) =>
+              writer.write({
+                type: 'data-sandbox',
+                data: { status },
+                transient: true,
+              }),
+          );
+          timing.sandboxReady();
+          // Attached files go into the sandbox; the agent gets text and
+          // images.
+          const prompt =
+            message.role === 'user'
+              ? await withAttachments(sandbox, message)
+              : message;
+
+          const agent = this.agents.get(chat.harness as HarnessId, chat.model);
+          // A new sandbox has none of the old session's files, so start fresh.
+          const resumeFrom = created ? undefined : chat.resumeState;
           session = await this.openSession(agent, chatId, sandbox, resumeFrom);
           const agentSession = session;
           const result = await agent.stream({
@@ -142,6 +172,7 @@ export class TurnsService implements BeforeApplicationShutdown {
                     timing: timing.summary(),
                   };
                 }
+                if (part.type === 'error') reportFailure(part.error);
                 return undefined;
               },
               onEnd: async ({ outcome }) => {
@@ -174,6 +205,7 @@ export class TurnsService implements BeforeApplicationShutdown {
             }),
           );
         } catch (error) {
+          reportFailure(error);
           if (session) await this.park(chatId, session);
           throw error;
         }
@@ -182,8 +214,20 @@ export class TurnsService implements BeforeApplicationShutdown {
       // Runs however the turn ends: completed, stopped (aborted) or failed.
       onEnd: async ({ responseMessage, outcome }) => {
         try {
-          if (responseMessage.parts.length > 0) {
-            await this.saveMessage(chatId, responseMessage);
+          if (outcome.status === 'failed') fail(outcome.error);
+          // A failed reply is kept even when it's empty, so that it still
+          // says what happened after a reload.
+          const reply = failure
+            ? {
+                ...responseMessage,
+                metadata: {
+                  ...(responseMessage.metadata as object | undefined),
+                  ...failure,
+                },
+              }
+            : responseMessage;
+          if (reply.parts.length > 0 || failure) {
+            await this.saveMessage(chatId, reply);
           }
           // The reply is saved: a page that loads now gets it from the database.
           await this.clearActiveStream(chatId, streamId);
@@ -368,36 +412,4 @@ function upsert(list: UIMessage[], message: UIMessage): UIMessage[] {
   const index = list.findIndex((m) => m.id === message.id);
   if (index === -1) return [...list, message];
   return list.map((m, i) => (i === index ? message : m));
-}
-
-/** Timings for one turn, kept in the reply's metadata and the logs. */
-class TurnTiming {
-  private readonly started = performance.now();
-  private sandboxReadyMs?: number;
-  private firstTokenMs?: number;
-
-  sandboxReady() {
-    this.sandboxReadyMs ??= this.elapsed();
-  }
-
-  firstToken() {
-    this.firstTokenMs ??= this.elapsed();
-  }
-
-  summary() {
-    return {
-      sandboxReadyMs: this.sandboxReadyMs,
-      firstTokenMs: this.firstTokenMs,
-      totalMs: this.elapsed(),
-    };
-  }
-
-  describe() {
-    const { sandboxReadyMs, firstTokenMs, totalMs } = this.summary();
-    return `sandbox ${sandboxReadyMs ?? '-'} ms, first token ${firstTokenMs ?? '-'} ms, total ${totalMs} ms`;
-  }
-
-  private elapsed() {
-    return Math.round(performance.now() - this.started);
-  }
 }

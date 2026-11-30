@@ -99,15 +99,37 @@ const QUESTIONS = {
   ],
 };
 
-/**
- * A reply that asks the user a question. The tool has no execute, as with
- * the harness, so the turn ends waiting for the answer.
- */
-function questionReply() {
+/** A reply that writes `text`, then fails, as when the model's API errors. */
+function failingReply(text: string) {
   return streamText({
     model: new MockLanguageModelV4({
       doStream: async () => ({
         stream: simulateReadableStream({
+          chunks: [
+            { type: 'stream-start', warnings: [] },
+            { type: 'text-start', id: 't1' },
+            { type: 'text-delta', id: 't1', delta: text },
+            { type: 'error', error: new Error('Overloaded') },
+          ],
+        }),
+      }),
+    }),
+    prompt: 'ignored',
+    onError: () => {}, // expected here: don't log it
+  });
+}
+
+/**
+ * A reply that asks the user a question, its chunks `delayMs` apart. The
+ * tool has no execute, as with the harness, so the turn ends waiting for the
+ * answer.
+ */
+function questionReply(delayMs = 0) {
+  return streamText({
+    model: new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunkDelayInMs: delayMs,
           chunks: [
             { type: 'stream-start', warnings: [] },
             {
@@ -196,6 +218,9 @@ const readText = (
 const userMessage = (id: string, text: string) => ({
   message: { id, role: 'user', parts: [{ type: 'text', text }] },
 });
+
+/** What a reply's metadata says about its time (see timing.ts). */
+type Timing = { firstTokenMs?: number; totalMs: number };
 
 /** The real app, with the agent and the sandboxes replaced by fakes. */
 const createAppWith = (agent: ReturnType<typeof fakeAgent>) =>
@@ -391,7 +416,8 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
 
   it('pauses for a question, then the answer continues the same reply', async () => {
     agent.stream
-      .mockImplementationOnce(async () => questionReply())
+      // The agent works for a moment (200 ms) before it asks.
+      .mockImplementationOnce(async () => questionReply(100))
       .mockImplementationOnce(async () => replyStream(['Using React.']));
     const { body: chat } = await api().post('/api/chats').send({}).expect(201);
 
@@ -405,7 +431,11 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
     const reply = await vi.waitFor(async () => {
       const saved = await getChat(chat.id);
       expect(saved.messages).toHaveLength(2);
-      return saved.messages[1] as { id: string; parts: { type: string }[] };
+      return saved.messages[1] as {
+        id: string;
+        parts: { type: string }[];
+        metadata: { timing: Timing };
+      };
     });
     expect(reply.parts).toContainEqual(
       expect.objectContaining({
@@ -429,6 +459,8 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
           : part,
       ),
     };
+    // The user takes a second to answer.
+    await setTimeout(1_000);
     const continued = await api()
       .post(`/api/chats/${chat.id}/messages`)
       .send({ message: answered })
@@ -461,7 +493,83 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
       expect(saved.messages[1].parts).toContainEqual(
         expect.objectContaining({ type: 'text', text: 'Using React.' }),
       );
+      // Its time is the work before the question plus the work after the
+      // answer: the second spent waiting for the answer doesn't count.
+      const before = reply.metadata.timing;
+      const { timing } = saved.messages[1].metadata as { timing: Timing };
+      expect(before.totalMs).toBeGreaterThanOrEqual(200);
+      expect(timing.firstTokenMs).toBe(before.firstTokenMs);
+      expect(timing.totalMs).toBeGreaterThanOrEqual(before.totalMs);
+      expect(timing.totalMs).toBeLessThan(before.totalMs + 1_000);
     });
+  });
+
+  it('keeps a reply that failed, with why and how long it ran', async () => {
+    agent.stream.mockImplementationOnce(async () =>
+      failingReply('Half a reply'),
+    );
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+
+    const { body } = await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u1', 'Build it'))
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
+    // The reply says it failed ahead of the error itself, where useChat
+    // stops reading the stream.
+    const error = body.indexOf('"type":"error"');
+    expect(error).toBeGreaterThan(-1);
+    expect(body.indexOf('"failed":"An error occurred."')).toBeGreaterThan(-1);
+    expect(body.indexOf('"failed":"An error occurred."')).toBeLessThan(error);
+
+    await vi.waitFor(async () => {
+      const saved = await getChat(chat.id);
+      expect(saved.messages[1]).toMatchObject({
+        role: 'assistant',
+        metadata: {
+          failed: 'An error occurred.',
+          timing: { totalMs: expect.any(Number) },
+        },
+        parts: expect.arrayContaining([
+          expect.objectContaining({ type: 'text', text: 'Half a reply' }),
+        ]),
+      });
+    });
+  });
+
+  it('keeps a turn that failed before the agent started', async () => {
+    fakeSandboxes.acquire.mockRejectedValueOnce(
+      new Error('Docker is not running'),
+    );
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+
+    await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u1', 'Build it'))
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
+
+    // Nothing streamed, but the reply is kept, so a reload still shows why.
+    await vi.waitFor(async () => {
+      const saved = await getChat(chat.id);
+      expect(saved.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+      expect(saved.messages[1]).toMatchObject({
+        parts: [],
+        metadata: {
+          failed: 'An error occurred.',
+          timing: { totalMs: expect.any(Number) },
+        },
+      });
+    });
+    // And the chat takes the next message.
+    await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u2', 'Try again'))
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
   });
 
   it('saves attachments in the sandbox and shows images to the agent', async () => {

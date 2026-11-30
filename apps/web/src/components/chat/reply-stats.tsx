@@ -6,6 +6,9 @@ export type ReplyMetadata = {
   harness?: string;
   model?: string;
   stopped?: 'user' | 'shutdown';
+  /** Why the turn failed, when it did. */
+  failed?: string;
+  /** A reply continued after a question counts both turns, not the wait. */
   timing?: { sandboxReadyMs?: number; firstTokenMs?: number; totalMs: number };
   usage?: {
     inputTokens: number;
@@ -32,7 +35,7 @@ export function ReplyStats({ metadata }: { metadata: ReplyMetadata }) {
     harness && model ? `${harness.label} · ${model.label}` : metadata.model,
     usage && `${formatCount(usage.inputTokens + usage.outputTokens)} tokens`,
     usage?.costUsd !== undefined && formatUsd(usage.costUsd),
-    `${(timing.totalMs / 1000).toFixed(1)} s`,
+    `${metadata.failed ? 'Failed after' : 'Worked for'} ${formatDuration(timing.totalMs)}`,
   ].filter(Boolean);
 
   const details = [
@@ -76,6 +79,16 @@ export function ChatCost({ messages }: { messages: { metadata?: unknown }[] }) {
       {formatUsd(costUsd)}
     </span>
   );
+}
+
+/** 5400 → 5.4s, 42000 → 42s, 72000 → 1m 12s */
+function formatDuration(ms: number): string {
+  if (ms < 9_950) return `${(ms / 1000).toFixed(1)}s`;
+  const seconds = Math.round(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 /** 12345 → 12.3k */

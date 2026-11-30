@@ -46,7 +46,7 @@ export function AssistantMessage({
   const blocks = toBlocks(message.parts);
   // Set by the API: why a turn stopped, and what it took and used.
   const metadata = (message.metadata ?? {}) as ReplyMetadata;
-  const { stopped } = metadata;
+  const { stopped, failed } = metadata;
   return (
     <Message>
       <MessageContent className="gap-3">
@@ -97,6 +97,7 @@ export function AssistantMessage({
             </TraceTitle>
           </TraceLine>
         )}
+        {failed && <p className="text-sm text-destructive">{failed}</p>}
         {!streaming && <ReplyStats metadata={metadata} />}
       </MessageContent>
     </Message>

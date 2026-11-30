@@ -35,6 +35,7 @@ import { AssistantMessage, Pending } from './assistant-message';
 import { MessageAttachments } from './attachments';
 import { Composer } from './composer';
 import type { QuestionsOutput } from './question-card';
+import type { ReplyMetadata } from './reply-stats';
 
 const EXAMPLE_PROMPTS = [
   'A todo app with dark mode',
@@ -104,6 +105,11 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
       (part) =>
         isQuestion(part) && 'state' in part && part.state === 'input-available',
     );
+  // A reply that failed says why itself. Other errors, such as a request the
+  // API refused, show under the last message.
+  const replyFailed =
+    lastMessage?.role === 'assistant' &&
+    Boolean((lastMessage.metadata as ReplyMetadata | undefined)?.failed);
 
   // useChat reads attachments as data URLs; the API copies them into the
   // sandbox and shows images to the agent.
@@ -195,7 +201,7 @@ export function ChatThread({ chat }: { chat: ChatWithMessages }) {
                               : 'Starting the agent…'}
                           </Pending>
                         )}
-                        {last && error && (
+                        {last && error && !replyFailed && (
                           <p className="text-sm text-destructive">
                             {getErrorMessage(error)}
                           </p>
