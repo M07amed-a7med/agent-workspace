@@ -2,16 +2,22 @@ import { Link, useParams } from 'react-router';
 import { AgentPicker } from '@/components/agent-picker';
 import { ChatThread } from '@/components/chat/chat-thread';
 import { ChatCost } from '@/components/chat/reply-stats';
-import { WorkspacePanel } from '@/components/workspace-panel';
+import { WorkspacePanel, WorkspaceSheet } from '@/components/workspace-panel';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { ApiError } from '@/lib/api';
 import { useChatDetails } from '@/lib/chats';
 
-/** One chat: the conversation on the left, its workspace on the right. */
+/**
+ * One chat: the conversation on the left, its workspace on the right. On
+ * narrow screens, a button in the header opens the workspace instead.
+ */
 export function ChatPage() {
   const { chatId = '' } = useParams();
   const chat = useChatDetails(chatId);
+  // Tailwind's lg breakpoint, from where the workspace fits beside the chat.
+  const wide = useMediaQuery('(min-width: 64rem)');
 
   if (chat.isPending) {
     return (
@@ -50,12 +56,13 @@ export function ChatPage() {
               chat={chat.data}
               started={chat.data.messages.length > 0}
             />
+            {!wide && <WorkspaceSheet chat={chat.data} />}
           </div>
         </header>
         {/* Keyed so each chat gets its own useChat state. */}
         <ChatThread key={chat.data.id} chat={chat.data} />
       </section>
-      <WorkspacePanel chat={chat.data} />
+      {wide && <WorkspacePanel chat={chat.data} />}
     </div>
   );
 }
