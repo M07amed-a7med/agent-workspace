@@ -254,4 +254,28 @@ describe('wrapOpenSandbox', () => {
     expect(restricted).not.toHaveProperty('getPortEndpoint');
     expect(restricted).not.toHaveProperty('native');
   });
+
+  it('offers request transformations only when it has somewhere to send them', async () => {
+    const plain = wrapOpenSandbox(fakeSandbox({}), { ports: [4100] });
+    expect(plain).not.toHaveProperty('addRequestTransformations');
+
+    const addRequestTransformations = vi.fn().mockResolvedValue(undefined);
+    const session = wrapOpenSandbox(fakeSandbox({}), {
+      ports: [4100],
+      addRequestTransformations,
+    });
+    const rules = [
+      {
+        match: { host: 'key-proxy' },
+        transform: { headers: { 'x-api-key': 'real-key' } },
+      },
+    ];
+    await session.addRequestTransformations?.(rules);
+
+    expect(addRequestTransformations).toHaveBeenCalledWith(rules);
+    // Agent tools can't change the rules.
+    expect(session.restricted()).not.toHaveProperty(
+      'addRequestTransformations',
+    );
+  });
 });

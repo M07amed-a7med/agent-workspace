@@ -22,7 +22,7 @@ docker compose up --build --wait
 
 Then open http://localhost:5173.
 
-That one command builds and starts everything in containers, from [docker-compose.yml](docker-compose.yml): Postgres, Redis, the OpenSandbox server, the sandbox image, the API, and the web app behind nginx. It returns once they're all healthy. The first run builds the images, mostly the sandbox image: on a clean GitHub Actions machine it took 1 m 22 s. Later runs start in seconds. `docker compose down` stops it.
+That one command builds and starts everything in containers, from [docker-compose.yml](docker-compose.yml): Postgres, Redis, the OpenSandbox server, the key proxy, the sandbox image, the API, and the web app behind nginx. It returns once they're all healthy. The first run builds the images, mostly the sandbox image: on a clean GitHub Actions machine it took 1 m 22 s. Later runs start in seconds. `docker compose down` stops it.
 
 ### For development, with hot reload
 
@@ -36,7 +36,7 @@ pnpm dev
 `pnpm dev` uses the same compose file for the infrastructure only:
 
 1. It stops the API and web containers, if they're running.
-2. It starts Postgres, Redis and the OpenSandbox server, and waits until they're healthy.
+2. It starts Postgres, Redis, the OpenSandbox server and the key proxy, and waits until they're healthy.
 3. It builds the sandbox image when its inputs have changed.
 4. It runs the API on port 4000 and the web app on 5173 on this machine, and reloads them on save.
 
@@ -68,7 +68,7 @@ pnpm dev
 | "Worked for…"                | Per reply, stopped and failed ones included. A reply paused on a question counts the work before and after it, not the wait                         |
 | Cloud-ready                  | [docs/CLOUD.md](docs/CLOUD.md)                                                                                                                      |
 | Fast first reply             | Partly: a prebuilt sandbox image with the agent's setup baked in. No warm pool                                                                      |
-| Keys never enter the sandbox | Partly: Pi runs outside the sandbox; Claude Code still gets the key                                                                                 |
+| Keys never enter the sandbox | Yes. Pi runs outside the sandbox. Claude Code's sandbox gets a placeholder key, and the key proxy puts the real one into its requests               |
 
 **Edge cases tried by hand, with real agents**
 
@@ -90,12 +90,16 @@ Browser (React, useChat, AI Elements)
 NestJS API ── OpenSandbox server (Docker runtime) ──▶│ /workspace/app: Vite app      │
   │  chats · turns · files · preview                 │ dev server :8080 ◀── preview  │
   │  Pi runs here, in the API process                │ Claude Code + harness bridge  │
-  ├── Postgres: chats, messages, agent sessions      └───────────────────────────────┘
-  ├── Redis: resumable reply streams
-  └── Anthropic API
+  ├── Postgres: chats, messages, agent sessions      │ and a placeholder API key     │
+  ├── Redis: resumable reply streams                 └───────────────┬───────────────┘
+  ├── Key proxy: puts the real key in ◀──────────────────────────────┘
+  │     └── Anthropic API: Claude Code's calls
+  └── Anthropic API: Pi's calls
 ```
 
 **How the API reaches a sandbox.** Docker publishes each sandbox's ports on this machine's 127.0.0.1, where the browser opens the preview. Run on this machine (`pnpm dev`), the API uses those ports too. In its container, 127.0.0.1 is the container itself, so the API goes through the OpenSandbox server instead, which reaches the sandboxes on their own Docker network.
+
+**How the key stays out of Claude Code's sandbox.** Claude Code calls Anthropic through the key proxy ([`infra/key-proxy`](infra/key-proxy/key-proxy.mjs)), with a placeholder as its API key. Because the adapter implements the harness's `addRequestTransformations`, the harness puts only the placeholder in the sandbox and gives the API a rule: swap this placeholder for the real key. The API sends the rule to the proxy, which applies it as it forwards each request to Anthropic. Without this, the harness forwards the real key, and it ends up on disk in the sandbox, in the bridge's start config.
 
 **A turn, step by step** ([`turns.service.ts`](apps/api/src/turns/turns.service.ts)):
 
@@ -114,7 +118,7 @@ NestJS API ── OpenSandbox server (Docker runtime) ──▶│ /workspace/ap
 | `apps/api/src/files`      | The read-only file browser                                              |
 | `apps/web/src/components` | The chat (`chat/`), the workspace panel, the pickers                    |
 | `apps/*/Dockerfile`       | The API and web images; `docker-compose.yml` runs them                  |
-| `infra`                   | The OpenSandbox server's config, and the sandbox image                  |
+| `infra`                   | The OpenSandbox server's config, the sandbox image, and the key proxy   |
 
 ## Numbers
 
@@ -151,7 +155,7 @@ NestJS API ── OpenSandbox server (Docker runtime) ──▶│ /workspace/ap
 pnpm lint
 pnpm typecheck
 pnpm build
-pnpm test          # unit tests, then end-to-end tests against Postgres and Redis
+pnpm test          # the key proxy's and the unit tests, then end-to-end tests against Postgres and Redis
 ```
 
 The end-to-end tests run the real API, database and streams with a scripted agent in place of Claude Code. GitHub Actions runs all of this on every push. On clean Linux machines, it also runs the live sandbox tests below, and starts everything with `docker compose up --build --wait` to send one turn through the containers.

@@ -3,6 +3,7 @@ import {
   HarnessSandboxAuthenticationError,
   type HarnessV1NetworkSandboxSession,
   type HarnessV1PortEndpoint,
+  type HarnessV1RequestTransformation,
 } from '@ai-sdk/harness';
 import {
   ConnectionConfig,
@@ -42,6 +43,14 @@ interface SessionOptions {
   /** Ports the sandbox exposes. Bridge-backed agents use the first one. */
   ports: readonly number[];
   workingDirectory?: string;
+  /**
+   * Applies request rules outside the sandbox (see key-proxy.ts). With it,
+   * the harness gives the sandbox placeholder credentials and a rule that
+   * swaps in the real ones. Without it, the harness forwards the real ones.
+   */
+  addRequestTransformations?: (
+    rules: ReadonlyArray<HarnessV1RequestTransformation>,
+  ) => Promise<void>;
 }
 
 export interface CreateOpenSandboxSessionOptions extends SessionOptions {
@@ -76,6 +85,7 @@ export async function createOpenSandboxSession({
   metadata,
   timeoutSeconds = 60 * 60,
   abortSignal,
+  addRequestTransformations,
 }: CreateOpenSandboxSessionOptions): Promise<OpenSandboxSession> {
   const sandbox = await withAuthErrors(() =>
     Sandbox.create({
@@ -95,7 +105,11 @@ export async function createOpenSandboxSession({
     undefined,
     abortSignal,
   );
-  return wrapOpenSandbox(sandbox, { ports, workingDirectory });
+  return wrapOpenSandbox(sandbox, {
+    ports,
+    workingDirectory,
+    addRequestTransformations,
+  });
 }
 
 /** Reattaches to an existing sandbox, unpausing it if it was stopped. */
@@ -105,6 +119,7 @@ export async function resumeOpenSandboxSession({
   ports,
   workingDirectory = DEFAULT_WORKING_DIRECTORY,
   abortSignal,
+  addRequestTransformations,
 }: ResumeOpenSandboxSessionOptions): Promise<OpenSandboxSession> {
   // A paused sandbox fails health checks, so connect first and check its state.
   let sandbox = await withAuthErrors(() =>
@@ -119,13 +134,21 @@ export async function resumeOpenSandboxSession({
   if (status.state === 'Paused') {
     sandbox = await sandbox.resume();
   }
-  return wrapOpenSandbox(sandbox, { ports, workingDirectory });
+  return wrapOpenSandbox(sandbox, {
+    ports,
+    workingDirectory,
+    addRequestTransformations,
+  });
 }
 
 /** Wraps an OpenSandbox handle in the harness sandbox session interface. */
 export function wrapOpenSandbox(
   sandbox: Sandbox,
-  { ports, workingDirectory = DEFAULT_WORKING_DIRECTORY }: SessionOptions,
+  {
+    ports,
+    workingDirectory = DEFAULT_WORKING_DIRECTORY,
+    addRequestTransformations,
+  }: SessionOptions,
 ): OpenSandboxSession {
   // Relative paths and working directories resolve against one base directory.
   const resolvePath = (path = '.') => posix.resolve(workingDirectory, path);
@@ -404,6 +427,9 @@ export function wrapOpenSandbox(
     getPortEndpoint,
     getPortUrl: async (options) => (await getPortEndpoint(options)).url,
     getHostPortUrl,
+    // The harness checks for this to decide between a placeholder key and
+    // the real one, so it is only there when the rules have somewhere to go.
+    ...(addRequestTransformations && { addRequestTransformations }),
     // Stopping pauses the container, so it can be resumed with its files.
     stop: async () => {
       const { status } = await sandbox.getInfo();

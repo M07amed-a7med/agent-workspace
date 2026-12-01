@@ -3,12 +3,14 @@
  * sandbox, driven through the AI SDK harness. Prints the streamed reply and
  * the timings, then deletes the sandbox.
  *
- * Needs `pnpm infra:up` and ANTHROPIC_API_KEY in .env.
+ * Needs `pnpm infra:up` (which starts the key proxy too) and
+ * ANTHROPIC_API_KEY in .env.
  * Run: pnpm --filter api smoke:claude
  */
 import { HarnessAgent } from '@ai-sdk/harness/agent';
 import { createClaudeCode } from '@ai-sdk/harness-claude-code';
 import { ConnectionConfig } from '@alibaba-group/opensandbox';
+import { sendToKeyProxy } from '../src/sandbox/key-proxy.js';
 import { createOpenSandboxSession } from '../src/sandbox/opensandbox-session.js';
 
 if (!process.env.ANTHROPIC_API_KEY) {
@@ -25,7 +27,13 @@ const agent = new HarnessAgent({
     // Commands in the sandbox run as root, and Claude Code refuses to skip
     // permission prompts as root unless told it is inside a sandbox. The
     // container is the isolation boundary here.
-    env: { IS_SANDBOX: '1' },
+    env: {
+      IS_SANDBOX: '1',
+      // As in the app: Anthropic through the key proxy, so the sandbox only
+      // gets a placeholder key.
+      ANTHROPIC_BASE_URL:
+        process.env.KEY_PROXY_SANDBOX_URL ?? 'http://key-proxy:8095',
+    },
   }),
   model: process.env.SMOKE_MODEL ?? 'claude-haiku-5-5',
   // Files live in /workspace/app, whichever agent works on them.
@@ -42,6 +50,10 @@ const sandboxSession = await createOpenSandboxSession({
   entrypoint: ['sandbox-dev-server'],
   // The Claude Code bridge listens on the first port; 8080 is for previews.
   ports: [4100, 8080],
+  addRequestTransformations: sendToKeyProxy({
+    url: process.env.KEY_PROXY_URL ?? 'http://localhost:8095',
+    token: process.env.OPEN_SANDBOX_API_KEY ?? '',
+  }),
 });
 console.log(`Sandbox ${sandboxSession.id} ready after ${elapsed()}`);
 

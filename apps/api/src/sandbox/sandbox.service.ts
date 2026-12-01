@@ -15,6 +15,7 @@ import { eq } from 'drizzle-orm';
 import { getConfig } from '../config.js';
 import type { Database } from '../database/database.js';
 import { chats, type Chat, type SandboxStatus } from '../database/schema.js';
+import { sendToKeyProxy } from './key-proxy.js';
 import {
   createOpenSandboxSession,
   resumeOpenSandboxSession,
@@ -56,6 +57,15 @@ export class SandboxService implements OnApplicationShutdown {
     useServerProxy: getConfig().OPEN_SANDBOX_USE_SERVER_PROXY,
   }).withTransportIfMissing();
 
+  /**
+   * Keeps the API key out of Claude Code's sandboxes: its requests get the
+   * key in the key proxy instead. Given to the sessions agents run in.
+   */
+  private readonly addRequestTransformations = sendToKeyProxy({
+    url: getConfig().KEY_PROXY_URL,
+    token: getConfig().OPEN_SANDBOX_API_KEY,
+  });
+
   constructor(@InjectDrizzle() private readonly db: Database) {}
 
   /** Closes the pool on shutdown, without waiting for bridges that never end. */
@@ -81,6 +91,7 @@ export class SandboxService implements OnApplicationShutdown {
           connectionConfig: this.connectionConfig,
           sandboxId: chat.sandboxId,
           ports: SANDBOX_PORTS,
+          addRequestTransformations: this.addRequestTransformations,
         });
         await sandbox.native.renew(SANDBOX_TTL_SECONDS);
         await this.setStatus(chat.id, 'ready');
@@ -105,6 +116,7 @@ export class SandboxService implements OnApplicationShutdown {
         ports: SANDBOX_PORTS,
         metadata: { chatId: chat.id },
         timeoutSeconds: SANDBOX_TTL_SECONDS,
+        addRequestTransformations: this.addRequestTransformations,
       });
       await this.db
         .update(chats)

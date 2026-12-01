@@ -28,6 +28,16 @@ const configSchema = z.object({
   SANDBOX_IMAGE: z.string().min(1).default('agent-workspace-sandbox:local'),
   /** Needed to run agents; the API starts without it, turns then fail clearly. */
   ANTHROPIC_API_KEY: z.string().min(1).optional(),
+  /**
+   * The key proxy (infra/key-proxy) as this API reaches it, to send it the
+   * rules that put the real key into Claude Code's requests.
+   */
+  KEY_PROXY_URL: z.url().default('http://localhost:8095'),
+  /**
+   * The key proxy as the sandboxes reach it, on their Docker network. Claude
+   * Code's ANTHROPIC_BASE_URL.
+   */
+  KEY_PROXY_SANDBOX_URL: z.url().default('http://key-proxy:8095'),
   /** Claude Code stops a reply that would cost more than this, in USD. */
   MAX_TURN_COST_USD: z.coerce.number().positive().default(1),
 });

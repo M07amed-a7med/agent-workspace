@@ -48,10 +48,16 @@ function createHarness(harness: HarnessId) {
     case 'claude-code':
       return createClaudeCode({
         auth: 'direct',
-        // Commands in the sandbox run as root. Claude Code only skips its
-        // permission prompts as root when told it is inside a sandbox; the
-        // container is the isolation boundary.
-        env: { IS_SANDBOX: '1' },
+        env: {
+          // Commands in the sandbox run as root. Claude Code only skips its
+          // permission prompts as root when told it is inside a sandbox; the
+          // container is the isolation boundary.
+          IS_SANDBOX: '1',
+          // Claude Code calls Anthropic through the key proxy. Its sandbox
+          // only gets a placeholder key, which the proxy swaps for the real
+          // one (see SandboxService's addRequestTransformations).
+          ANTHROPIC_BASE_URL: getConfig().KEY_PROXY_SANDBOX_URL,
+        },
         // Stops a runaway reply before it costs more than this.
         maxBudgetUsd: getConfig().MAX_TURN_COST_USD,
       });

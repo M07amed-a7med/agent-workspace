@@ -18,8 +18,8 @@ execd_image = "opensandbox/execd:release-1.2.1"
 
 [docker]
 # The sandboxes' own Docker network, which docker-compose.yml creates. Of our
-# services only this server joins it, so the sandboxes can't reach the API,
-# Postgres or Redis over Docker's networks.
+# services only this server and the key proxy join it, so the sandboxes can't
+# reach the API, Postgres or Redis over Docker's networks.
 network_mode = "agent-workspace-sandboxes"
 # Docker also publishes two ports per sandbox on this machine: execd's, which
 # reaches any port inside as /proxy/<port>, and 8080, the preview. Only on

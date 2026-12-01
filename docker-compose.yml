@@ -1,6 +1,7 @@
 # Agent Workspace. `docker compose up --build --wait` runs all of it.
-# `pnpm dev` starts only the infrastructure (postgres, redis, opensandbox) and
-# runs the API and web app on this machine, reloading them on save.
+# `pnpm dev` starts only the infrastructure (postgres, redis, opensandbox,
+# key-proxy) and runs the API and web app on this machine, reloading them on
+# save.
 # Ports are published on 127.0.0.1 only, so nothing is reachable from other
 # machines. So are the sandboxes' (publish_host in
 # infra/opensandbox/config.toml).
@@ -64,6 +65,35 @@ services:
       timeout: 3s
       retries: 30
 
+  # Keeps the Anthropic key out of Claude Code's sandboxes (infra/key-proxy).
+  # Claude Code calls Anthropic through it with a placeholder key, and it
+  # puts the real key in. It gets the key from the API's rules, not from its
+  # environment. The sandboxes reach it on their network.
+  key-proxy:
+    build:
+      context: infra/key-proxy
+    environment:
+      # Only the API may send it rules. It signs in with the same internal
+      # key it uses for the OpenSandbox server.
+      KEY_PROXY_TOKEN: ${OPEN_SANDBOX_API_KEY:?Set OPEN_SANDBOX_API_KEY in .env, see .env.example}
+    ports:
+      # For the API when `pnpm dev` runs it on this machine.
+      - '127.0.0.1:${KEY_PROXY_PORT:-8095}:8095'
+    networks:
+      - default
+      - sandboxes
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8095/_key-proxy/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # Builds the image every chat's sandbox starts from, then exits. `pnpm dev`
   # builds the same image with `pnpm sandbox:image`.
   sandbox-image:
@@ -92,12 +122,15 @@ services:
       OPEN_SANDBOX_USE_SERVER_PROXY: 'true'
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       MAX_TURN_COST_USD: ${MAX_TURN_COST_USD:-1}
+      KEY_PROXY_URL: http://key-proxy:8095
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
       opensandbox:
+        condition: service_healthy
+      key-proxy:
         condition: service_healthy
       sandbox-image:
         condition: service_completed_successfully
@@ -127,7 +160,7 @@ services:
 
 networks:
   # The sandboxes' network (network_mode in infra/opensandbox/config.toml).
-  # Only the opensandbox service joins it.
+  # Of our services, only opensandbox and key-proxy join it.
   sandboxes:
     name: agent-workspace-sandboxes
 
