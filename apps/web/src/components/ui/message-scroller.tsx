@@ -72,10 +72,10 @@ function MessageScrollerItem({
     <MessageScrollerPrimitive.Item
       data-slot="message-scroller-item"
       scrollAnchor={scrollAnchor}
-      className={cn(
-        'min-w-0 shrink-0 [contain-intrinsic-size:auto_10rem] [content-visibility:auto]',
-        className,
-      )}
+      // Unlike shadcn's version, no content-visibility: messages not yet
+      // drawn measured 10rem each, so a reloaded chat scrolled to the end of
+      // that estimate and stayed short of the real end once they rendered.
+      className={cn('min-w-0 shrink-0', className)}
       {...props}
     />
   );

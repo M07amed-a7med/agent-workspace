@@ -32,6 +32,7 @@ import type { OpenSandboxSession } from '../sandbox/opensandbox-session.js';
 import { SandboxService } from '../sandbox/sandbox.service.js';
 import { StreamsService } from '../streams/streams.service.js';
 import { withAttachments } from './attachments.js';
+import { withReplay } from './replay.js';
 import { readTiming, TurnTiming, type ReplyTiming } from './timing.js';
 import { measureUsage, type TurnUsage } from './usage.js';
 
@@ -249,8 +250,14 @@ export class TurnsService implements BeforeApplicationShutdown {
       // Comments every 15 s keep the connection open during long tool calls.
       keepAliveMs: 15_000,
       // A second copy of the stream, read here on the server: it keeps the
-      // turn running if the browser goes away, and resume() replays it.
-      consumeSseStream: ({ stream: copy }) => this.streams.keep(streamId, copy),
+      // turn running if the browser goes away, and resume() replays it. A
+      // reply continued after an answer streams only what comes next, so its
+      // copy starts with the reply so far: a reloaded page gets all of it.
+      consumeSseStream: ({ stream: copy }) =>
+        this.streams.keep(
+          streamId,
+          message.role === 'assistant' ? withReplay(message, copy) : copy,
+        ),
     });
   }
 

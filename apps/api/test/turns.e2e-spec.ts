@@ -1,11 +1,14 @@
 import type { INestApplication } from '@nestjs/common';
 import {
   jsonSchema,
+  readUIMessageStream,
   simulateReadableStream,
   streamText,
   tool,
   type ModelMessage,
   type ToolSet,
+  type UIMessage,
+  type UIMessageChunk,
 } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { eq } from 'drizzle-orm';
@@ -215,8 +218,46 @@ const readText = (
   res.on('end', () => done(null, body));
 };
 
+/** The reply useChat builds from a Server-Sent Events body. */
+async function readReply(body: string) {
+  const chunks = body
+    .split('\n\n')
+    .map((event) => event.replace(/^data: /, ''))
+    .filter((data) => data.startsWith('{'))
+    .map((data) => JSON.parse(data) as UIMessageChunk);
+  let reply: UIMessage | undefined;
+  for await (const snapshot of readUIMessageStream({
+    stream: simulateReadableStream({ chunks }),
+  })) {
+    reply = snapshot;
+  }
+  return reply;
+}
+
 const userMessage = (id: string, text: string) => ({
   message: { id, role: 'user', parts: [{ type: 'text', text }] },
+});
+
+/**
+ * The reply sent back with the answer in its question's tool part, as
+ * useChat's addToolOutput does.
+ */
+const withAnswer = <Reply extends { parts: { type: string }[] }>(
+  reply: Reply,
+) => ({
+  ...reply,
+  parts: reply.parts.map((part) =>
+    part.type === 'tool-askUserQuestions'
+      ? {
+          ...part,
+          state: 'output-available',
+          output: {
+            action: 'answered',
+            answers: { 'question-1': { optionIds: ['option-1'] } },
+          },
+        }
+      : part,
+  ),
 });
 
 /** What a reply's metadata says about its time (see timing.ts). */
@@ -445,25 +486,11 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
       }),
     );
 
-    // The browser sends the reply back with the answer in the tool part,
-    // as useChat's addToolOutput does.
-    const answer = {
-      action: 'answered',
-      answers: { 'question-1': { optionIds: ['option-1'] } },
-    };
-    const answered = {
-      ...reply,
-      parts: reply.parts.map((part) =>
-        part.type === 'tool-askUserQuestions'
-          ? { ...part, state: 'output-available', output: answer }
-          : part,
-      ),
-    };
     // The user takes a second to answer.
     await setTimeout(1_000);
     const continued = await api()
       .post(`/api/chats/${chat.id}/messages`)
-      .send({ message: answered })
+      .send({ message: withAnswer(reply) })
       .buffer(true)
       .parse(readText)
       .expect(200);
@@ -502,6 +529,64 @@ describe('POST /api/chats/:id/messages (e2e)', () => {
       expect(timing.totalMs).toBeGreaterThanOrEqual(before.totalMs);
       expect(timing.totalMs).toBeLessThan(before.totalMs + 1_000);
     });
+  });
+
+  it('gives a page that reloads after the answer the whole reply', async () => {
+    agent.stream
+      .mockImplementationOnce(async () => questionReply())
+      // Slow, so the page reloads while the reply is still being written.
+      .mockImplementationOnce(async () =>
+        replyStream(['Using', ' React.'], 300),
+      );
+    const { body: chat } = await api().post('/api/chats').send({}).expect(201);
+    await api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send(userMessage('u1', 'Build a todo app'))
+      .buffer(true)
+      .parse(readText)
+      .expect(200);
+    const reply = await vi.waitFor(async () => {
+      const saved = await getChat(chat.id);
+      expect(saved.messages).toHaveLength(2);
+      return saved.messages[1];
+    });
+
+    const continued = api()
+      .post(`/api/chats/${chat.id}/messages`)
+      .send({ message: withAnswer(reply) })
+      .buffer(true)
+      .parse(readText)
+      .then((res) => res);
+
+    // The reloaded page rebuilds the reply from the resumed stream alone, so
+    // the stream has the question as well as what came after the answer.
+    await setTimeout(300);
+    const resumed = await vi.waitFor(
+      () =>
+        api()
+          .get(`/api/chats/${chat.id}/stream`)
+          .buffer(true)
+          .parse(readText)
+          .expect(200),
+      { timeout: 5000 },
+    );
+    const rebuilt = await readReply(resumed.body);
+    expect(rebuilt?.id).toBe(reply.id);
+    expect(rebuilt?.parts).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-askUserQuestions',
+        toolCallId: 'q1',
+        state: 'output-available',
+      }),
+    );
+    expect(rebuilt?.parts).toContainEqual(
+      expect.objectContaining({ type: 'text', text: 'Using React.' }),
+    );
+    // The page that sent the answer has the question already: its stream
+    // doesn't send it again.
+    const { body } = await continued;
+    expect(body).not.toContain('tool-input-available');
+    expect(body).toContain('"delta":" React."');
   });
 
   it('keeps a reply that failed, with why and how long it ran', async () => {
