@@ -2,9 +2,11 @@
 # (pnpm dev does it for you). No secrets are ever added to it.
 FROM node:24.22.3-bookworm-slim
 
-# git for the agents; procps (ps, kill) so they can manage processes.
+# Tools the agents use in their commands: git; procps (ps, kill) to manage
+# processes; python3 and file, which Claude Code reaches for to edit and
+# inspect files. Without them those commands fail and the agent has to retry.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git procps \
+ && apt-get install -y --no-install-recommends ca-certificates file git procps python3 \
  && rm -rf /var/lib/apt/lists/*
 
 # pnpm through Corepack, downloaded now so sandboxes never have to fetch it.

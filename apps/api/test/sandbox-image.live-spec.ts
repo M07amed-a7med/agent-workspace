@@ -67,6 +67,15 @@ describe('sandbox image (live)', () => {
     expect(result.stdout).toMatch(/\.bootstrap-[0-9a-f]+\.ok/);
   });
 
+  it('has the command-line tools agents reach for', async () => {
+    const result = await session.run({
+      command:
+        'git --version && ps --version && python3 --version && file --version',
+    });
+
+    expect(result.exitCode).toBe(0);
+  });
+
   it('contains no API keys', async () => {
     const result = await session.run({
       command: "env | grep -i -E 'anthropic|api_key|token' || true",
